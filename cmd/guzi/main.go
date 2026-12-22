@@ -131,7 +131,6 @@ func main() {
 		if err := runner.Run(ctx); err != nil {
 			log.Fatal(err)
 		}
-		runner.MarkSeeded(ctx)
 		return
 	}
 
@@ -166,7 +165,7 @@ func main() {
 // schedule refreshes every interval, counted from the last run recorded in
 // the database so restarts do not reset the clock.
 func schedule(ctx context.Context, st *store.Store, r *scrape.Runner, interval time.Duration) {
-	for {
+	for ctx.Err() == nil {
 		last, _ := strconv.ParseInt(st.Meta(ctx, "last_run"), 10, 64)
 		wait := time.Until(time.Unix(last, 0).Add(interval))
 		if wait < 0 {
@@ -180,6 +179,5 @@ func schedule(ctx context.Context, st *store.Store, r *scrape.Runner, interval t
 		if err := r.Run(ctx); err != nil {
 			log.Printf("refresh: %v", err)
 		}
-		r.MarkSeeded(ctx)
 	}
 }

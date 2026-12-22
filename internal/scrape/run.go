@@ -52,7 +52,8 @@ func (r *Runner) Status() Status {
 	return s
 }
 
-// Run refreshes all watches. A run already in progress makes it a no-op.
+// Run refreshes all watches. A run already in progress makes it a no-op. An
+// interrupted run is not recorded, so the next start picks it up again.
 func (r *Runner) Run(ctx context.Context) error {
 	r.mu.Lock()
 	if r.running {
@@ -72,7 +73,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.running = false
 	r.last = st
 	r.mu.Unlock()
-	_ = r.Store.SetMeta(context.Background(), "last_run", fmt.Sprint(st.FinishedAt))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_ = r.Store.SetMeta(ctx, "last_run", fmt.Sprint(st.FinishedAt))
+	if err == nil {
+		r.markSeeded(ctx)
+	}
 	return err
 }
 
@@ -108,6 +115,9 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			cands = append(cands, cs...)
 		}
 		for _, group := range cluster(cands, w.Keywords) {
+			if ctx.Err() != nil {
+				return st, ctx.Err()
+			}
 			live := group[:0:0]
 			for _, c := range group {
 				if !c.Stub {
@@ -169,8 +179,8 @@ func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n 
 	}
 }
 
-// MarkSeeded records that a watch's history is in, so later finds are news.
-func (r *Runner) MarkSeeded(ctx context.Context) {
+// markSeeded records that a watch's history is in, so later finds are news.
+func (r *Runner) markSeeded(ctx context.Context) {
 	ws, _ := r.Store.ListWatches(ctx)
 	for _, w := range ws {
 		if r.Store.Meta(ctx, "seeded:"+w.ID) == "" {

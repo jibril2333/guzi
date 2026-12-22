@@ -42,7 +42,6 @@ func (s *Server) Handler() http.Handler {
 			if err := s.Runner.Run(context.Background()); err != nil {
 				log.Printf("refresh: %v", err)
 			}
-			s.Runner.MarkSeeded(context.Background())
 		}()
 		time.Sleep(50 * time.Millisecond)
 		writeJSON(w, s.status(r.Context()))
