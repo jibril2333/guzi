@@ -527,6 +527,14 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 		p := ExtractPage(rdoc, rfinal, e.pre)
 		p.URL = u
 		p.Title = title
+		if !isGoodsTitle(title) && len(p.Items) == 0 {
+			// Only the full headline shows that it is not about goods.
+			_ = e.s.SetPage(ctx, u, "skip")
+			if err := e.dropEmptyTheme(ctx, w.ID, u); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if !surelyGoodsRe.MatchString(title) && len(p.Items) == 0 && !goodsBodyRe.MatchString(textOf(contentRoot(rdoc))) {
 			_ = e.s.SetPage(ctx, u, "skip")
 			continue
@@ -535,6 +543,22 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 		out = append(out, Candidate{Key: u, Label: "PR TIMES", Rank: 2, Title: title, Date: date, Pages: []Page{p}})
 	}
 	return out, nil
+}
+
+// dropEmptyTheme removes the theme that was made from the page u alone, if it
+// lists no goods.
+func (e *env) dropEmptyTheme(ctx context.Context, watchID, u string) error {
+	themes, err := e.s.WatchThemes(ctx, watchID)
+	if err != nil {
+		return err
+	}
+	for _, t := range themes {
+		if len(t.Sources) == 1 && t.Sources[0].URL == u && len(t.Items) == 0 {
+			e.log("removed %q: not about goods", t.Title)
+			return e.s.DeleteTheme(ctx, t.ID)
+		}
+	}
+	return nil
 }
 
 func containsAny(s string, kws []string) bool {

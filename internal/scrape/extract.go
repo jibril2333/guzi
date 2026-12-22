@@ -451,6 +451,15 @@ func textRoot(root *html.Node) *html.Node {
 	}
 }
 
+func inTable(n *html.Node) bool {
+	for p := n; p != nil; p = p.Parent {
+		if p.DataAtom == atom.Table {
+			return true
+		}
+	}
+	return false
+}
+
 func inFurniture(n *html.Node) bool {
 	for p := n; p != nil; p = p.Parent {
 		if p.Type == html.ElementNode && (skipTags[p.DataAtom] || isFurniture(p)) {
@@ -560,6 +569,12 @@ func ExtractPage(doc *html.Node, base *url.URL, pre *regexp.Regexp) Page {
 	root := contentRoot(doc)
 	toks := Linearize(root, base)
 	p.Items = ExtractItems(toks, pre)
+	if len(p.Items) == 0 && inTable(root) {
+		// The prices were those of a café menu; read the article around it.
+		root = textRoot(body(doc))
+		toks = Linearize(root, base)
+		p.Items = ExtractItems(toks, pre)
+	}
 	for _, t := range toks {
 		if t.Img != "" {
 			p.Images = appendUniq(p.Images, t.Img)

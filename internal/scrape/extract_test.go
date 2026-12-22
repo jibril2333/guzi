@@ -178,3 +178,16 @@ func TestHeaderName(t *testing.T) {
 		}
 	}
 }
+
+// A drinks menu holds the only prices of a pop-up report; its freebie is
+// named in a heading outside the table, and the site's list of latest
+// articles is not part of either.
+func TestMenuTable(t *testing.T) {
+	p := page(t, `<html><body><main><article><p>ヤマハの店舗で『魔法使いの夜』のPOPUPを開催。会場ではコラボメニューのドリンクも楽しめます。体験エリア内での飲食はできません。</p>
+<table><tbody><tr><td>青いカクテル</td><td>900円（税込）</td></tr><tr><td>赤いカクテル</td><td>950円（税込）</td></tr><tr><td>月のソーダ</td><td>700円（税込）</td></tr></tbody></table>
+<img src="/sticker.jpg"><h3>ドリンク購入特典のオリジナルステッカー</h3><p>ドリンクを1点注文するごとに、1種がランダムでもらえます。</p></article></main>
+<section class="extend-area"><ul class="topics-5line"><li><a href="/2"><p>『アルプスの少女ハイジ』ぬいぐるみショルダーバッグ</p><p>4,389円</p></a></li></ul></section></body></html>`)
+	if got := strings.Join(names(p.Items), "|"); got != "ドリンク購入特典のオリジナルステッカー" {
+		t.Errorf("names = %q", got)
+	}
+}
