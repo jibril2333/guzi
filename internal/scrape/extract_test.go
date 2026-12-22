@@ -162,3 +162,17 @@ func TestDecodeLateMetaCharset(t *testing.T) {
 }
 
 func body0(doc *html.Node) *html.Node { return body(doc) }
+
+func TestHeaderName(t *testing.T) {
+	for line, want := range map[string]string{
+		"描き下ろしデスクマット めぐみん の詳細":          "描き下ろしデスクマット めぐみん",
+		"アクリルスタンド(全4種)":                 "アクリルスタンド(全4種)",
+		"特典イラストカードは選べる?":                "",
+		"季節呼び起こす一幕を飾るキャンバスプレート他 9月発売":   "",
+		"【アニスト】「 モフフサぬいぐるみ 全5種」商品一覧ページ": "",
+	} {
+		if got, _, _ := headerName(line); got != want {
+			t.Errorf("headerName(%q) = %q, want %q", line, got, want)
+		}
+	}
+}

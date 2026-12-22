@@ -31,11 +31,11 @@ type Candidate struct {
 
 var (
 	goodsTitleRe = regexp.MustCompile(`(?i)グッズ|物販|タイアップ|コラボ|POP ?UP|ポップアップ|(^|[^サ])プライズ|くじ|フェア|ショップ|SHOP|ストア|STORE|カフェ|CAFE|バンドル|ムビチケ|前売券|特典|ノベルティ|発売|販売|展開|商品|受注|予約|キャンペーン|Soundtrack|サウンドトラック|Blu-ray|DVD|フィギュア|ぬいぐるみ`)
-	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアル(公開|解禁)|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
+	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
 	goodsBodyRe  = regexp.MustCompile(`円|グッズ|商品|販売|発売|プライズ|ノベルティ|特典|景品`)
 	// Titles that announce goods on their own: a pop-up shop whose line-up
 	// is "to be announced" is still news worth tracking.
-	surelyGoodsRe = regexp.MustCompile(`(?i)POP ?UP|ポップアップ|グッズ|物販|(^|[^サ])プライズ|くじ|コラボカフェ|チャーム|アクリル|缶バッジ|ぬいぐるみ|フィギュア|タペストリー`)
+	surelyGoodsRe = regexp.MustCompile(`(?i)POP ?UP|ポップアップ|グッズ|物販|(^|[^サ])プライズ|くじ|コラボカフェ|チャーム|アクリル|缶バッジ|ぬいぐるみ|フィギュア|タペストリー|付録|全員サービス`)
 )
 
 var listingRe = regexp.MustCompile(`最安値|価格比較|中古|買取|在庫あり|送料無料|箱無し|箱なし|未開封|開封済|美品|ジャンク|新品未使用`)
@@ -44,9 +44,15 @@ var listingRe = regexp.MustCompile(`最安値|価格比較|中古|買取|在庫�
 // announcements: a search also returns write-ups from years ago.
 const maxAgeDays = 180
 
-func tooOld(date string) bool {
+// siteMaxAgeDays does the same for official sites, whose news lists can hold
+// years of history on a single page.
+const siteMaxAgeDays = 365
+
+func tooOld(date string) bool { return olderThan(date, maxAgeDays) }
+
+func olderThan(date string, days int) bool {
 	t, err := time.Parse("2006-01-02", date)
-	return err == nil && time.Since(t) > maxAgeDays*24*time.Hour
+	return err == nil && time.Since(t) > time.Duration(days)*24*time.Hour
 }
 
 // isGoodsTitle decides from a headline alone whether an announcement may be
@@ -139,14 +145,38 @@ func pageFromNode(n *html.Node, base *url.URL, pre *regexp.Regexp) Page {
 	return p
 }
 
-var dotDateRe = regexp.MustCompile(`(\d{4})[./年-]\s*(\d{1,2})[./月-]\s*(\d{1,2})`)
+var (
+	dotDateRe = regexp.MustCompile(`(\d{4})[./年-]\s*(\d{1,2})[./月-]\s*(\d{1,2})`)
+	// "2026 12.04". Two digits and a dot only: "2026 1/7" is a figure scale.
+	spaceDateRe = regexp.MustCompile(`\b(\d{4})\s+(\d{2})\.(\d{2})\b`)
+)
 
 func isoDate(s string) string {
 	m := dotDateRe.FindStringSubmatch(s)
 	if m == nil {
+		m = spaceDateRe.FindStringSubmatch(s)
+	}
+	if m == nil {
 		return ""
 	}
 	return m[1] + "-" + pad(m[2]) + "-" + pad(m[3])
+}
+
+// firstRecentDate estimates when an undated page was announced: the earliest
+// date in its text, such as the start of orders, that falls within the past
+// siteMaxAgeDays.
+func firstRecentDate(s string) string {
+	today, first := time.Now().Format("2006-01-02"), ""
+	for _, m := range dotDateRe.FindAllString(s, -1) {
+		d := isoDate(m)
+		if _, err := time.Parse("2006-01-02", d); err != nil || d > today || olderThan(d, siteMaxAgeDays) {
+			continue
+		}
+		if first == "" || d < first {
+			first = d
+		}
+	}
+	return first
 }
 
 func pad(s string) string {

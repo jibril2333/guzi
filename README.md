@@ -12,13 +12,13 @@ Single Go binary with an embedded SPA, SQLite, and a local image store.
 ## Watches
 
 A watch is one followed title with keywords and sources. Watches are defined
-in `defaultWatches` (`cmd/guzi/main.go`) and upserted on every start.
+in `defaultWatches` (`cmd/guzi/watches.go`) and upserted on every start.
 
 | Source type | Fields | Reads |
 |-------------|--------|-------|
 | `news`      | `keyword` (comma-separated for several searches), optional `url` | News sites by keyword, with no per-title setup: Bing News RSS queried with the keyword plus グッズ / コラボ / くじ / プライズ / POP UP / 発売, and the title's list pages on collabo-cafe.com. A list page is found from each collabo-cafe article Bing returns ("〇〇の記事一覧") and remembered, so a franchise split into several series there (Fate/Grand Order, Fate/strange Fake…) gets all of them; `url` (comma-separated) pins them instead. |
 | `prtimes`   | `keyword` (comma-separated) | PR TIMES keyword search. Only releases whose title contains one of the watch's keywords are read. |
-| `site`      | `url` and/or `goods`, optional `title`, `kind` | Any official site: `url` is its news list; articles are the links under that list's path (three list pages deep), dated by the list or by the article URL. `goods` is a goods or bonus page read with the generic extractor and kept as one theme named `title`, of kind `kind` (`official` by default, `novelty` for theatre bonuses). |
+| `site`      | `url` and/or `goods`, optional `title`, `kind` | Any official site: `url` is its news list; articles are the links under that list's path (three list pages deep), dated by the list or by the article URL; dated articles older than a year are skipped. `goods` is a goods or bonus page read with the generic extractor and kept as one theme named `title`, of kind `kind` (`official` by default, `novelty` for theatre bonuses). |
 | `aniplex`   | `url` | An Aniplex-built official site (`news/?article_id=`, `goods/?item_id=`): news articles, `goods/` by category with per-product prices, and `novelty/` (theatre bonuses). |
 
 Adding a title takes a name and keywords; `news` and `prtimes` then work as
@@ -26,17 +26,21 @@ they are. An official site adds the announcements made only there:
 
 ```go
 {
-	ID:       "frieren",
-	Name:     "葬送のフリーレン",
-	NameZh:   "葬送的芙莉莲",
-	Keywords: []string{"葬送のフリーレン", "フリーレン"},
+	ID:       "konosuba",
+	Name:     "この素晴らしい世界に祝福を！",
+	NameZh:   "为美好的世界献上祝福",
+	Keywords: []string{"この素晴らしい世界に", "このすば"},
 	Sources: []store.Source{
-		{Type: "site", URL: "https://frieren-anime.jp/news/"},
-		{Type: "prtimes", Keyword: "葬送のフリーレン"},
-		{Type: "news", Keyword: "葬送のフリーレン"},
+		{Type: "site", URL: "https://konosuba.com/news/"},
+		{Type: "prtimes", Keyword: "この素晴らしい世界に祝福を"},
+		{Type: "news", Keyword: "この素晴らしい世界に祝福を,このすば"},
 	},
 },
 ```
+
+Some official sites (`frieren-anime.jp`, `jujutsukaisen.jp`, `mushokutensei.jp`)
+only answer browsers that pass a bot check. They are not read; their watches
+rely on `prtimes` and `news`.
 
 One announcement can belong to several watches — a crossover lottery shows
 under both works — because a theme's key is unique per watch.

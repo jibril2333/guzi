@@ -164,7 +164,7 @@ ON CONFLICT(id) DO UPDATE SET name=excluded.name, name_zh=excluded.name_zh,
 }
 
 func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources FROM watches ORDER BY created_at, id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources FROM watches ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}

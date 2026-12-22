@@ -20,7 +20,7 @@ import (
 // living under the list's path.
 
 var (
-	pagingRe   = regexp.MustCompile(`(?i)/page/\d+|[?&](p|page|paged|pg)=\d+|/(category|categories|tag|tags|archive|archives|author)/`)
+	pagingRe   = regexp.MustCompile(`(?i)/page/\d+|[?&](p|page|paged|pg)=\d+|/(category|categories|tag|tags|author)/|/archives?/(\D|$)`)
 	nextTextRe = regexp.MustCompile(`(?i)^(次へ|次のページ|次|next|older|›|»|>|>>|→)$`)
 )
 
@@ -60,7 +60,7 @@ func (e *env) siteNews(ctx context.Context, listURL string) ([]Candidate, error)
 	}
 	var out []Candidate
 	for _, r := range refs {
-		if !isGoodsTitle(r.title) {
+		if !isGoodsTitle(r.title) || olderThan(r.date, siteMaxAgeDays) {
 			continue
 		}
 		switch e.pageState(ctx, r.url, r.date) {
@@ -79,6 +79,9 @@ func (e *env) siteNews(ctx context.Context, listURL string) ([]Candidate, error)
 		if !surelyGoodsRe.MatchString(r.title) && !goodsBodyRe.MatchString(textOf(root)) {
 			_ = e.s.SetPage(ctx, r.url, "skip")
 			continue
+		}
+		if r.date == "" {
+			r.date = firstRecentDate(textOf(root))
 		}
 		p := ExtractPage(doc, final, e.pre)
 		p.URL, p.Title = r.url, r.title
@@ -206,4 +209,4 @@ func validDate(y, m, d string) string {
 }
 
 // edgeDateRe matches a date at the start or end of a list entry's text.
-var edgeDateRe = regexp.MustCompile(`^\s*\d{4}[./年-]\s*\d{1,2}[./月-]\s*\d{1,2}日?(\s*[(（][^)）]{1,3}[)）])?\s*|\s*\d{4}[./年-]\s*\d{1,2}[./月-]\s*\d{1,2}日?(\s*[(（][^)）]{1,3}[)）])?\s*$`)
+var edgeDateRe = regexp.MustCompile(`^\s*\d{4}(?:[./年-]\s*\d{1,2}[./月-]\s*\d{1,2}日?|\s+\d{2}\.\d{2})(\s*[(（][^)）]{1,3}[)）])?\s*|\s*\d{4}(?:[./年-]\s*\d{1,2}[./月-]\s*\d{1,2}日?|\s+\d{2}\.\d{2})(\s*[(（][^)）]{1,3}[)）])?\s*$`)

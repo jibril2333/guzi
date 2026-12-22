@@ -33,58 +33,6 @@ func env(k, def string) string {
 	return def
 }
 
-// defaultWatches are seeded on every start; editing one here updates it.
-var defaultWatches = []store.Watch{
-	{
-		ID:       "mahoyo",
-		Name:     "魔法使いの夜",
-		NameZh:   "魔法使之夜",
-		Keywords: []string{"魔法使いの夜", "まほよ", "Witch on the Holy Night"},
-		Sources: []store.Source{
-			{Type: "aniplex", URL: "https://mahoyo-movie.com/"},
-			{Type: "prtimes", Keyword: "魔法使いの夜"},
-			{Type: "news", Keyword: "魔法使いの夜"},
-		},
-	},
-	{
-		ID:     "eva",
-		Name:   "エヴァンゲリオン",
-		NameZh: "新世纪福音战士",
-		// Bare エヴァ also matches ヴァイオレット・エヴァーガーデン, so the
-		// short name only counts in brackets or next to ×.
-		Keywords: []string{"エヴァンゲリオン", "ヱヴァンゲリヲン", "EVANGELION", "Evangelion",
-			"『エヴァ』", "「エヴァ」", "【エヴァ】", "シン・エヴァ", "エヴァ×", "×エヴァ", "エヴァ ×", "× エヴァ"},
-		Sources: []store.Source{
-			{Type: "site", URL: "https://www.evangelion.jp/news/"},
-			{Type: "prtimes", Keyword: "エヴァンゲリオン"},
-			{Type: "news", Keyword: "エヴァンゲリオン,エヴァ"},
-		},
-	},
-	{
-		ID:       "fate",
-		Name:     "Fate シリーズ",
-		NameZh:   "Fate 系列",
-		Keywords: []string{"Fate/", "Fate／", "FGO", "ロード・エルメロイ"},
-		Sources: []store.Source{
-			{Type: "prtimes", Keyword: "Fate,FGO"},
-			{Type: "news", Keyword: "Fate,FGO", URL: "https://collabo-cafe.com/events/category/fategrand-order/,https://collabo-cafe.com/events/category/fate-strange-fake/,https://collabo-cafe.com/events/category/fate-stay-night/,https://collabo-cafe.com/events/category/fate-zero/"},
-		},
-	},
-	{
-		ID:       "aobuta",
-		Name:     "青春ブタ野郎",
-		NameZh:   "青春猪头少年",
-		Keywords: []string{"青春ブタ野郎", "青ブタ"},
-		Sources: []store.Source{
-			{Type: "site", URL: "https://ao-buta.com/news/"},
-			{Type: "site", Goods: "https://ao-buta.com/dearfriend/goods/", Title: "劇場アニメ「ディアフレンド」劇場グッズ"},
-			{Type: "site", Goods: "https://ao-buta.com/dearfriend/novelty/", Title: "劇場アニメ「ディアフレンド」来場者特典", Kind: "novelty"},
-			{Type: "prtimes", Keyword: "青春ブタ野郎"},
-			{Type: "news", Keyword: "青春ブタ野郎,青ブタ"},
-		},
-	},
-}
-
 func main() {
 	once := flag.Bool("once", false, "refresh every watch, then exit")
 	flag.Parse()

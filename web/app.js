@@ -56,6 +56,9 @@ function renderWatches() {
   nav.innerHTML = chips.map(w =>
     `<button class="chip" type="button" data-watch="${esc(w.id)}" aria-pressed="${state.watch === w.id}">${esc(w.id ? watchName(w) : w.name)}</button>`
   ).join('');
+  // Rebuilding the row resets its scroll position; bring the choice back.
+  const on = $('[aria-pressed="true"]', nav);
+  if (on) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
 }
 
 $('#watches').addEventListener('click', e => {
