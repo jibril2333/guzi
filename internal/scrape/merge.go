@@ -44,15 +44,17 @@ type facts struct {
 	brands map[string]bool // the Latin names among them: "GARRACK"
 	kind   string
 	topic  string
-	start  string   // YYYY-MM-DD the event opens or the goods go on sale
-	lineup []string // item names, a news site's own product box left out
-	names  []string // the same as written on the page
-	box    int      // items in that box
-	venue  string
-	places map[string]bool // place names in the venue
-	title  string          // folded
-	kuji   map[string]bool // names of the lotteries it is about
-	vers   map[string]bool // names of new artwork: "月と太陽ver."
+	// cafeShop marks a headline that names both a café and a shop.
+	cafeShop bool
+	start    string   // YYYY-MM-DD the event opens or the goods go on sale
+	lineup   []string // item names, a news site's own product box left out
+	names    []string // the same as written on the page
+	box      int      // items in that box
+	venue    string
+	places   map[string]bool // place names in the venue
+	title    string          // folded
+	kuji     map[string]bool // names of the lotteries it is about
+	vers     map[string]bool // names of new artwork: "月と太陽ver."
 }
 
 // datedKinds are kinds of events of which a work has only one opening on a
@@ -69,12 +71,16 @@ var (
 	summaryDateRe = regexp.MustCompile(`(\d{4})年(\d{1,2})月(\d{1,2})日 ?(?:\([^()]{1,5}\))? ?(?:に|より|から)?(?:発売|開催|オープン|スタート)`)
 	periodDateRe  = regexp.MustCompile(`^(?:【[^】]*】|[^\d~〜-]{0,12})?(?:(\d{4})[年/.])?(\d{1,2})[月/.](\d{1,2})(?:[^\d週]|$)`)
 
+	shopRe = regexp.MustCompile(`(?i)POP ?UP ?(SHOP|STORE|in)|ポップアップ|ショップ|ストア`)
+	cafeRe = regexp.MustCompile(`(?i)カフェ|CAFE`)
+
 	topicRules = []struct {
 		topic string
 		re    *regexp.Regexp
 	}{
 		{"kuji", regexp.MustCompile(`くじ`)},
-		{"event", regexp.MustCompile(`(?i)POP ?UP ?(SHOP|STORE|in)|ポップアップ|ショップ|ストア|カフェ|CAFE`)},
+		{"event", shopRe},
+		{"cafe", cafeRe},
 		{"novelty", regexp.MustCompile(`入場者特典|来場者特典|入場特典|週目特典`)},
 		{"figure", regexp.MustCompile(`フィギュア`)},
 	}
@@ -89,6 +95,16 @@ func topicOf(title string) string {
 		}
 	}
 	return ""
+}
+
+// otherTopic reports whether two headlines say outright that they are about
+// different things. A café that also sells goods goes with either.
+func otherTopic(a, b facts) bool {
+	if a.topic == "" || b.topic == "" || a.topic == b.topic {
+		return false
+	}
+	event := func(f facts) bool { return f.topic == "event" || f.topic == "cafe" }
+	return !(event(a) && event(b) && (a.cafeShop || b.cafeShop))
 }
 
 // startDate reads the opening day from the headline, or else from the period.
@@ -177,7 +193,7 @@ func factsOf(c Candidate, keywords []string) facts {
 		}
 	}
 	f := facts{
-		toks: tokens(c.Title, keywords), topic: topicOf(c.Title), start: startDate(c.Title, period, c.Date),
+		toks: tokens(c.Title, keywords), topic: topicOf(c.Title), cafeShop: shopRe.MatchString(c.Title) && cafeRe.MatchString(c.Title), start: startDate(c.Title, period, c.Date),
 		kind: c.Kind, venue: norm(venue), places: tokens(venue, nil), title: norm(c.Title), kuji: map[string]bool{}, vers: map[string]bool{},
 	}
 	f.brands = map[string]bool{}
@@ -325,7 +341,7 @@ func sameCampaign(a, b Candidate, fa, fb facts, common map[string]int) string {
 		return "artwork and place"
 	case fa.start != "" && fb.start != "" && fa.start != fb.start:
 		return ""
-	case fa.topic != "" && fb.topic != "" && fa.topic != fb.topic:
+	case otherTopic(fa, fb):
 		return ""
 	}
 	same, shorter := shared(fa.lineup, fb.lineup)
@@ -557,7 +573,7 @@ func cluster(cands []Candidate, keywords []string) [][]Candidate {
 			return 0
 		case c.Stored != nil && m.Stored != nil:
 			return 0 // already told apart
-		case fs[i].topic != "" && fs[p].topic != "" && fs[i].topic != fs[p].topic:
+		case otherTopic(fs[i], fs[p]):
 			return 0
 		}
 		n := 0

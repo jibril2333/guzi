@@ -178,4 +178,58 @@ var defaultWatches = []store.Watch{
 			{Type: "news", Keyword: "超かぐや姫"},
 		},
 	},
+	{
+		ID:       "rezero",
+		Name:     "Re:ゼロから始める異世界生活",
+		NameZh:   "Re:从零开始的异世界生活",
+		Keywords: []string{"Re:ゼロから始める異世界生活", "Re：ゼロから始める異世界生活", "ゼロから始める異世界生活", "リゼロ"},
+		Sources: []store.Source{
+			{Type: "prtimes", Keyword: "Re:ゼロから始める異世界生活"},
+			{Type: "news", Keyword: "Re:ゼロから始める異世界生活,リゼロ"},
+		},
+	},
+	{
+		ID:       "bleach",
+		Name:     "BLEACH",
+		NameZh:   "死神",
+		Keywords: []string{"BLEACH", "千年血戦篇"},
+		Sources: []store.Source{
+			{Type: "site", URL: "https://bleach-anime.com/news/"},
+			{Type: "prtimes", Keyword: "BLEACH"},
+			{Type: "news", Keyword: "BLEACH"},
+		},
+	},
+	{
+		ID:       "makeine",
+		Name:     "負けヒロインが多すぎる！",
+		NameZh:   "败犬女主太多了！",
+		Keywords: []string{"負けヒロインが多すぎる！", "負けヒロインが多すぎる!", "負けヒロインが多すぎる", "マケイン"},
+		Sources: []store.Source{
+			{Type: "prtimes", Keyword: "負けヒロインが多すぎる"},
+			{Type: "news", Keyword: "負けヒロインが多すぎる,マケイン"},
+		},
+	},
+	{
+		ID:     "sao",
+		Name:   "ソードアート・オンライン",
+		NameZh: "刀剑神域",
+		// Bare SAO also matches names spelled in capitals (MISAO, ISAO).
+		Keywords: []string{"ソードアート・オンライン", "ソードアートオンライン", "ガンゲイル・オンライン",
+			"『SAO』", "「SAO」", "【SAO】", "SAO×", "SAO ×"},
+		Sources: []store.Source{
+			{Type: "site", URL: "https://www.swordart-online.net/news/"},
+			{Type: "prtimes", Keyword: "ソードアート・オンライン"},
+			{Type: "news", Keyword: "ソードアート・オンライン"},
+		},
+	},
+	{
+		ID:       "overlord",
+		Name:     "オーバーロード",
+		NameZh:   "OVERLORD",
+		Keywords: []string{"オーバーロード"},
+		Sources: []store.Source{
+			{Type: "prtimes", Keyword: "オーバーロード"},
+			{Type: "news", Keyword: "オーバーロード アニメ"},
+		},
+	},
 }

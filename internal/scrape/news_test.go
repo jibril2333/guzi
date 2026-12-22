@@ -27,22 +27,27 @@ func TestSameHeadline(t *testing.T) {
 
 func TestIsGoodsTitle(t *testing.T) {
 	for title, want := range map[string]bool{
-		"『魔法使いの夜』ストローチャーム＆ドリンクカップホルダーが ...":                      true,  // product name, truncated
-		"スマホ版『魔法使いの夜』が本日（11/20）発売。":                              false, // an app
-		"『魔法使いの夜』×『まどマギ』コラボビジュアル公開":                              false,
-		"「2026阿波おどり」とのコラボを記念しコラボイラストのグッズ販売が決定":                   true,
-		"第2期最終話にて、milet「Trace」が特別EDテーマとしてサプライズオンエア":              false, // サプライズ is not プライズ
-		"システムサービスから劇場アニメーションのプライズが連続登場":                          true,
-		"『中古即納』{FIG} マシュ・キリエライト Fate/Grand Order フィギュアの最安値・価格比較": false,
-		"Fate/Grand Order ぬーどるストッパーフィギュア アサシン/光のコヤンスカヤ 最終再臨 箱無し": false,
-		"ウルトラジャンプ2027年1月特大号発売!!『The JOJOLands』最新話掲載!":            false, // a magazine
-		"『無職転生』蛇足編最終４巻が本日発売！":                                    false,
-		"「シュタゲ」などNintendo Switchの人気タイトルが最大93%オフ":                 false, // a sale
-		"「超！めちゃトクSALE」クーポンキャンペーン第2弾は『呪術廻戦』など":                    false,
-		"「魔法使いの夜」コミックス 第1巻 2月17日発売!":                             true,
-		"ウルトラジャンプ1月特大号 応募者全員サービス！『特製Tシャツ』":                       true,
-		"劇場用ポスタービジュアルを公開！":                                       false,
-		"Blu-ray&DVD ブックレット誤表記のお詫び":                              false,
+		"『魔法使いの夜』ストローチャーム＆ドリンクカップホルダーが ...":                                            true,  // product name, truncated
+		"スマホ版『魔法使いの夜』が本日（11/20）発売。":                                                    false, // an app
+		"『魔法使いの夜』×『まどマギ』コラボビジュアル公開":                                                    false,
+		"「2026阿波おどり」とのコラボを記念しコラボイラストのグッズ販売が決定":                                         true,
+		"第2期最終話にて、milet「Trace」が特別EDテーマとしてサプライズオンエア":                                    false, // サプライズ is not プライズ
+		"システムサービスから劇場アニメーションのプライズが連続登場":                                                true,
+		"『中古即納』{FIG} マシュ・キリエライト Fate/Grand Order フィギュアの最安値・価格比較":                       false,
+		"Fate/Grand Order ぬーどるストッパーフィギュア アサシン/光のコヤンスカヤ 最終再臨 箱無し":                       false,
+		"ウルトラジャンプ2027年1月特大号発売!!『The JOJOLands』最新話掲載!":                                  false, // a magazine
+		"『無職転生』蛇足編最終４巻が本日発売！":                                                          false,
+		"「シュタゲ」などNintendo Switchの人気タイトルが最大93%オフ":                                       false, // a sale
+		"「超！めちゃトクSALE」クーポンキャンペーン第2弾は『呪術廻戦』など":                                          false,
+		"「魔法使いの夜」コミックス 第1巻 2月17日発売!":                                                   true,
+		"ウルトラジャンプ1月特大号 応募者全員サービス！『特製Tシャツ』":                                             true,
+		"劇場用ポスタービジュアルを公開！":                                                             false,
+		"Blu-ray&DVD ブックレット誤表記のお詫び":                                                    false,
+		"『オーバーロード』原作のスマホゲーム「MASS FOR THE DEAD」でイベント『赤華シャルのシットマス』を開催！【赤華ドレスの執行者】シャルティア": false,
+		"新作スマートフォンゲーム「BLEACH Mirrors High」事前登録開始！ 事前登録者数50万達成で一護とルキアがもらえるキャンペーンも実施！":   false,
+		"「TOKYO AVATAR GATE」 が TVアニメ『Re:ゼロから始める異世界生活』とコラボレーション。VRChat向け公式デジタルファッション":   false,
+		"VRChat公式ストアにて映画『超かぐや姫！』コラボアイテム第2弾が期間限定で登場！12月12日（土）0時より販売開始！":                 true,
+		"アプリゲーム『オラオラオーバードライブ』オリジナルグッズ第5弾が登場":                                           true,
 	} {
 		if got := isGoodsTitle(title); got != want {
 			t.Errorf("isGoodsTitle(%q) = %v, want %v", title, got, want)

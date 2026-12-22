@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rei/guzi/internal/store"
 )
@@ -62,7 +63,7 @@ func (t *Translator) gloss(s string) string {
 	for i := 0; i < len(s); {
 		matched := false
 		for _, k := range t.keys {
-			if strings.HasPrefix(s[i:], k) {
+			if strings.HasPrefix(s[i:], k) && !(wholeWords[k] && insideWord(s, i, i+len(k))) {
 				b.WriteRune(sep)
 				b.WriteString(glossary[k])
 				b.WriteRune(sep)
@@ -78,6 +79,14 @@ func (t *Translator) gloss(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// insideWord reports whether s[i:j] is part of a longer katakana word.
+func insideWord(s string, i, j int) bool {
+	kata := func(r rune) bool { return unicode.Is(unicode.Katakana, r) || r == 'ー' }
+	before, _ := utf8.DecodeLastRuneInString(s[:i])
+	after, _ := utf8.DecodeRuneInString(s[j:])
+	return kata(before) || kata(after)
 }
 
 // ZH returns the Chinese rendering of ja, or "" when nothing usable came

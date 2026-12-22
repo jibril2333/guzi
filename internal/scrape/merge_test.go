@@ -129,6 +129,20 @@ func TestClusterWorkWords(t *testing.T) {
 	}, "進撃の巨人"), map[string]string{"game": "game", "kuji": "kuji", "kuji-news": "kuji"})
 }
 
+// A café and a pop-up shop in one city are two events, unless the headline of
+// one names both.
+func TestClusterCafeAndShop(t *testing.T) {
+	check(t, groupsOf([]Candidate{
+		{Key: "cafe", Label: "官网", Rank: 1, Date: "2026-10-10", Title: "渋谷・心斎橋・名古屋の各PARCOにてコラボカフェ期間限定開催！"},
+		{Key: "shop-news", Label: "collabo-cafe.com", Rank: 3, Date: "2026-10-13", Title: "BLEACH ポップアップストア in 心斎橋PARCO 11月28日より開催!"},
+		{Key: "cafe-news", Label: "example.jp", Rank: 3, Date: "2026-10-12", Title: "BLEACH カフェ 心斎橋・名古屋で開催"},
+	}, "BLEACH"), map[string]string{"cafe": "cafe", "cafe-news": "cafe", "shop-news": "shop-news"})
+	check(t, groupsOf([]Candidate{
+		{Key: "cafe", Label: "官网", Rank: 1, Date: "2026-12-02", Title: "コラボカフェ開催決定！静岡PARCOではカフェグッズショップ開催！"},
+		{Key: "news", Label: "collabo-cafe.com", Rank: 3, Date: "2026-12-04", Title: "ジョジョ カフェ in 静岡PARCO 開催!"},
+	}, "ジョジョ"), map[string]string{"cafe": "cafe", "news": "cafe"})
+}
+
 func TestSummaryDate(t *testing.T) {
 	for in, want := range map[string]string{
 		"予約受付中の「Blu-ray BOX」（2027年2月24日(水)発売）のジャケットが公開": "2027-02-24",
