@@ -112,7 +112,7 @@ func TestRereadAfterRulesChange(t *testing.T) {
 	date := time.Now().AddDate(0, 0, -100)
 	article := `<h3>缶バッジ コレクション 500円(税込)</h3><p>缶バッジ コレクションの詳細</p>
 <h3>アクリルスタンド 1,650円(税込)</h3><p>アクリルスタンドの詳細</p><h3>マフラータオル 2,200円(税込)</h3>`
-	reads := 0
+	reads, unlisted := 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
@@ -120,6 +120,9 @@ func TestRereadAfterRulesChange(t *testing.T) {
 			fmt.Fprintf(w, `<html><body><ul><li><a href="/news/1.html">%s 作品 グッズ発売決定</a></li></ul></body></html>`, date.Format("2006.01.02"))
 		case "/news/1.html":
 			reads++
+			fmt.Fprintf(w, `<html><body><article>%s</article></body></html>`, article)
+		case "/old/1.html":
+			unlisted++
 			fmt.Fprintf(w, `<html><body><article>%s</article></body></html>`, article)
 		default:
 			http.NotFound(w, r)
@@ -141,10 +144,35 @@ func TestRereadAfterRulesChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A news article no list leads to any more, and one that is gone.
+	far := date.AddDate(0, -6, 0).Format("2006-01-02")
+	old := &store.Theme{WatchID: "w", Key: srv.URL + "/old/1.html", Title: "作品 ストア 開催!", Announced: far,
+		Sources: []store.Link{{Label: "collabo-cafe.com", URL: srv.URL + "/old/1.html"}}}
+	gone := &store.Theme{WatchID: "w", Key: srv.URL + "/old/2.html", Title: "作品 くじ 発売!", Announced: far,
+		Sources: []store.Link{{Label: "collabo-cafe.com", URL: srv.URL + "/old/2.html"}}}
+	for _, o := range []*store.Theme{old, gone} {
+		if _, _, err := st.SaveTheme(ctx, o, []store.Item{{Name: "缶バッジ コレクションの詳細", Price: "1,650円"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetPage(ctx, o.Key, "theme"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	r := &Runner{Store: st, F: NewFetcher(), Img: &Images{Dir: t.TempDir(), Store: st, F: NewFetcher()}, Tr: translate.New(st)}
 	for run := 1; run <= 2; run++ {
 		if err := r.Run(ctx); err != nil {
 			t.Fatal(err)
+		}
+		o, err := st.GetTheme(ctx, old.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(o.Items) != 3 || o.Items[0].Price != "500円(税込)" || o.Title != old.Title || o.Announced != far || unlisted != 1 {
+			t.Errorf("run %d: unlisted theme read %d times = %+v", run, unlisted, o)
+		}
+		if g, err := st.GetTheme(ctx, gone.ID); err != nil || len(g.Items) != 1 {
+			t.Errorf("run %d: theme of a missing page = %+v, %v", run, g, err)
 		}
 		got, err := st.GetTheme(ctx, th.ID)
 		if err != nil {

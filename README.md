@@ -113,7 +113,8 @@ not fetched again.
 Article pages are re-read for 60 days after their announcement, then frozen.
 Every refresh still applies the current rules for product names and the
 glossary to the items of older themes, and raising `rulesVersion`
-(`internal/scrape/sources.go`) has each watch read its older pages once more.
+(`internal/scrape/sources.go`) has each watch read its older pages once
+more, those no list leads to any longer included.
 
 ## Running
 

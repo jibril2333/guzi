@@ -121,6 +121,13 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			}
 			cands = append(cands, cs...)
 		}
+		if e.reread {
+			cs, err := r.readStored(ctx, e, w, cands)
+			if err != nil {
+				return st, err
+			}
+			cands = append(cands, cs...)
+		}
 		if err := r.completeTitles(ctx, e, w, cands); err != nil {
 			return st, err
 		}
@@ -194,6 +201,47 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 		}
 	}
 	return st, nil
+}
+
+// readStored reads the pages of stored themes that no source lists any more.
+// One that has lost most of its line-up is left out, so the theme stays.
+func (r *Runner) readStored(ctx context.Context, e *env, w store.Watch, cands []Candidate) ([]Candidate, error) {
+	themes, err := r.Store.WatchThemes(ctx, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	listed := map[string]bool{}
+	for _, c := range cands {
+		listed[c.Key] = true
+	}
+	var out []Candidate
+	for _, t := range themes {
+		label := ""
+		for _, l := range t.Sources {
+			if l.URL == t.Key {
+				label = l.Label
+			}
+		}
+		// Official sites are read by rules of their own.
+		if listed[t.Key] || label == "" || label == "官网" || t.Kind == "official" {
+			continue
+		}
+		doc, final, err := e.f.HTML(ctx, t.Key)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			e.log("stored %s: %v", t.Key, err)
+			continue
+		}
+		p := ExtractPage(doc, final, e.pre)
+		if len(p.Items) == 0 || len(p.Items)*2 < len(t.Items) {
+			continue
+		}
+		p.URL, p.Title = t.Key, t.Title
+		out = append(out, Candidate{Key: t.Key, Label: label, Rank: rankOf(label), Title: t.Title, Date: t.Announced, Pages: []Page{p}})
+	}
+	return out, nil
 }
 
 // keepLineUp prefers the stored line-up of an older announcement when its page
