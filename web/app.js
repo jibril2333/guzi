@@ -14,6 +14,15 @@ const KINDS = {
   goods: '周边',
 };
 
+// Themes by where they stand against today; PHASES[0] is shown first.
+const PHASES = {
+  current: ['未结束', p => p.key !== 'ended'],
+  open: ['进行中', p => p.key === 'open'],
+  closing: ['即将截止', p => p.key === 'open' && p.left <= CLOSING_DAYS],
+  ended: ['已结束', p => p.key === 'ended'],
+};
+const CLOSING_DAYS = 14;
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = $('#app');
 
@@ -22,6 +31,7 @@ const state = {
   themes: [],
   watch: localGet('guzi.watch') || '',
   kind: '',
+  phase: 'current',
   lastVisit: 0,
 };
 
@@ -32,6 +42,8 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 const img = f => '/img/' + encodeURIComponent(f);
+// Sizes are those of internal/thumb: cover, tile, mini.
+const thumb = (size, f) => `/thumb/${size}/` + encodeURIComponent(f);
 
 function fmtDate(iso) { return iso ? iso.replaceAll('-', '.') : ''; }
 function dayOf(unix) {
@@ -39,6 +51,21 @@ function dayOf(unix) {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
 }
 function themeDate(t) { return t.announced ? fmtDate(t.announced) : dayOf(t.firstSeen); }
+// Announcements give their dates in Japanese time.
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+function phaseOf(t, now = today()) {
+  if (t.ends && t.ends < now) return { key: 'ended', text: '已结束' };
+  if (t.starts && t.starts > now) return { key: 'upcoming', text: `${fmtDate(t.starts)} 开始` };
+  if (t.ends) {
+    const left = Math.round((Date.parse(t.ends) - Date.parse(now)) / 864e5);
+    return { key: 'open', left, text: `剩余 ${left} 天` };
+  }
+  return { key: '', text: '' };
+}
+function phaseTag(p) {
+  if (!p.text) return '';
+  return `<span class="phase ${PHASES.closing[1](p) ? 'closing' : p.key}">${p.text}</span>`;
+}
 const watchName = w => w ? (w.nameZh || w.name) : '';
 
 async function getJSON(url, opts) {
@@ -108,24 +135,34 @@ function visibleThemes() {
 
 function renderList() {
   document.title = '谷子';
-  const all = visibleThemes();
+  const now = today();
+  const inWatch = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
+  const tabs = `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
+    `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
+  ).join('')}</div>`;
+  const inPhase = inWatch.filter(x => PHASES[state.phase][1](x.p));
+  if (state.phase === 'closing') inPhase.sort((a, b) => a.p.left - b.p.left);
+  const all = inPhase.map(x => x.t);
   const counts = {};
   for (const t of all) counts[t.kind] = (counts[t.kind] || 0) + 1;
   const kinds = Object.keys(KINDS).filter(k => counts[k]);
   if (state.kind && !counts[state.kind]) state.kind = '';
   const shown = state.kind ? all.filter(t => t.kind === state.kind) : all;
 
-  const filters = kinds.length > 1
+  const filters = tabs + (kinds.length > 1
     ? `<div class="filters">${[['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])].map(([k, label, n]) =>
         `<button class="chip" type="button" data-kind="${k}" aria-pressed="${state.kind === k}">${label}<span class="n">${n}</span></button>`
       ).join('')}</div>`
-    : '';
+    : '');
 
+  const scrolled = $('.filters', app)?.scrollLeft || 0;
   if (!shown.length) {
     app.innerHTML = filters + '<p class="empty">暂无主题</p>';
     return;
   }
   app.innerHTML = filters + `<div class="grid">${shown.map(card).join('')}</div>`;
+  const row = $('.filters', app);
+  if (row) row.scrollLeft = scrolled;
 }
 
 function card(t) {
@@ -133,14 +170,15 @@ function card(t) {
   const thumbs = (t.thumbs || []).slice(0, t.itemCount > 4 ? 3 : 4);
   const more = t.itemCount - thumbs.length;
   const cover = t.cover
-    ? `<img src="${img(t.cover)}" alt="" loading="lazy">`
+    ? `<img src="${thumb('cover', t.cover)}" alt="" loading="lazy">`
     : '';
   return `<a class="card" href="#/t/${t.id}">
     <div class="cover">${cover}
       <span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>
       ${isNew ? '<span class="dot" aria-label="新"></span>' : ''}
+      ${phaseTag(phaseOf(t))}
     </div>
-    ${thumbs.length ? `<div class="thumbs">${thumbs.map(f => `<img src="${img(f)}" alt="" loading="lazy">`).join('')}${thumbs.length && more > 0 ? `<span class="more">+${more}</span>` : ''}</div>` : ''}
+    ${thumbs.length ? `<div class="thumbs">${thumbs.map(f => `<img src="${thumb('mini', f)}" alt="" loading="lazy">`).join('')}${thumbs.length && more > 0 ? `<span class="more">+${more}</span>` : ''}</div>` : ''}
     <div class="card-body">
       ${!state.watch && state.watches.length > 1 ? `<div class="card-work">${esc(watchName(state.watches.find(w => w.id === t.watchId)))}</div>` : ''}
       <h3 class="card-title">${esc(t.title)}</h3>
@@ -154,13 +192,17 @@ function card(t) {
 }
 
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-kind]');
+  const b = e.target.closest('[data-kind], [data-phase]');
   if (!b) return;
-  state.kind = b.dataset.kind;
+  if (b.dataset.phase) state.phase = b.dataset.phase;
+  else state.kind = b.dataset.kind;
   renderList();
 });
 
 // --- detail ---
+
+// A tour gives one date or shop per stop: 【东京】… / 【大阪】….
+const lines = s => String(s || '').split(/ \/ (?=【)/).map(esc).join('<br>');
 
 async function renderTheme(id) {
   let t;
@@ -175,8 +217,8 @@ async function renderTheme(id) {
   const facts = [
     ['作品', esc(watchName(watch))],
     ['公布', t.announced ? fmtDate(t.announced) : ''],
-    ['期间', esc(t.period)],
-    ['地点', esc(t.venue)],
+    ['期间', lines(t.period)],
+    ['地点', lines(t.venue)],
     ['来源', `<span class="links">${(t.sources || []).map(s =>
       `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}${extIcon}</a>`).join('')}</span>`],
   ].filter(([, v]) => v);
@@ -185,7 +227,7 @@ async function renderTheme(id) {
   const rows = items.map((it, i) => {
     const imgs = it.images || [];
     const ph = imgs.length
-      ? `<div class="ph" data-item="${i}"><img src="${img(imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
+      ? `<div class="ph" data-item="${i}"><img src="${thumb('mini', imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
       : '<div class="ph none"></div>';
     const variants = it.variants && !it.name.includes(it.variants) ? it.variants : '';
     const spec = [variants, ...(it.spec ? it.spec.split(' / ') : [])].filter(Boolean)
@@ -207,7 +249,7 @@ async function renderTheme(id) {
     <section class="hero">
       ${cover}
       <div class="hero-info">
-        <div><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span></div>
+        <div class="tags"><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>${phaseTag(phaseOf(t))}</div>
         <h1>${esc(t.title)}</h1>
         <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
         ${t.summary ? `<p class="summary">${esc(t.summary)}</p>` : ''}
@@ -222,7 +264,7 @@ async function renderTheme(id) {
     </section>
     ${gallery.length ? `<section class="section">
       <h2>图片<span class="n">${gallery.length} 张</span></h2>
-      <div class="gallery">${gallery.map((f, i) => `<button type="button" data-gallery="${i}"><img src="${img(f)}" alt="" loading="lazy"></button>`).join('')}</div>
+      <div class="gallery">${gallery.map((f, i) => `<button type="button" data-gallery="${i}"><img src="${thumb('tile', f)}" alt="" loading="lazy"></button>`).join('')}</div>
     </section>` : ''}`;
 
   app.onclick = e => {

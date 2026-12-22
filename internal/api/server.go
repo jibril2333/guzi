@@ -14,14 +14,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rei/guzi/internal/period"
 	"github.com/rei/guzi/internal/scrape"
 	"github.com/rei/guzi/internal/store"
+	"github.com/rei/guzi/internal/thumb"
 )
 
 type Server struct {
 	Store   *store.Store
 	Runner  *scrape.Runner
 	ImgDir  string
+	Thumbs  *thumb.Maker
 	Web     fs.FS
 	Version string
 }
@@ -47,6 +50,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, s.status(r.Context()))
 	})
 	mux.HandleFunc("GET /img/{name}", s.image)
+	mux.HandleFunc("GET /thumb/{size}/{name}", s.thumb)
 	mux.Handle("GET /", s.spa())
 	return mux
 }
@@ -79,10 +83,41 @@ func (s *Server) themes(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
-	if ts == nil {
-		ts = []store.Theme{}
+	out := make([]card, 0, len(ts))
+	for _, t := range ts {
+		c := card{
+			ID: t.ID, WatchID: t.WatchID, Title: t.Title, Kind: t.Kind, Announced: t.Announced, Period: t.Period,
+			Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount,
+		}
+		c.Starts, c.Ends = days(t)
+		out = append(out, c)
 	}
-	writeJSON(w, ts)
+	writeJSON(w, out)
+}
+
+// card is what the front page shows of a theme.
+type card struct {
+	ID        int64    `json:"id"`
+	WatchID   string   `json:"watchId"`
+	Title     string   `json:"title"`
+	Kind      string   `json:"kind"`
+	Announced string   `json:"announced"`
+	Period    string   `json:"period"`
+	Starts    string   `json:"starts"` // YYYY-MM-DD, "" when unknown
+	Ends      string   `json:"ends"`
+	Cover     string   `json:"cover"`
+	Thumbs    []string `json:"thumbs,omitempty"`
+	FirstSeen int64    `json:"firstSeen"`
+	ItemCount int      `json:"itemCount"`
+}
+
+// days reads the first and last day of a theme out of its period.
+func days(t store.Theme) (starts, ends string) {
+	announced := t.Announced
+	if announced == "" {
+		announced = time.Unix(t.FirstSeen, 0).Format("2006-01-02")
+	}
+	return period.Parse(t.Period, announced)
 }
 
 func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
@@ -100,12 +135,47 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
-	writeJSON(w, t)
+	d := struct {
+		*store.Theme
+		Starts string `json:"starts"`
+		Ends   string `json:"ends"`
+	}{Theme: t}
+	d.Starts, d.Ends = days(*t)
+	writeJSON(w, d)
+}
+
+func plainName(name string) bool {
+	return name == filepath.Base(name) && !strings.HasPrefix(name, ".")
+}
+
+// thumb serves a picture scaled to one of thumb.Sizes, or as it is when it
+// cannot be scaled.
+func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !plainName(name) {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := s.Thumbs.File(r.Context(), r.PathValue("size"), name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		if !errors.Is(err, thumb.ErrUnsupported) && r.Context().Err() == nil {
+			log.Printf("thumb %s: %v", name, err)
+		}
+		s.image(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeFile(w, r, path)
 }
 
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+	if !plainName(name) {
 		http.NotFound(w, r)
 		return
 	}

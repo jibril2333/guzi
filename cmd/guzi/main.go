@@ -21,6 +21,7 @@ import (
 	"github.com/rei/guzi/internal/notify"
 	"github.com/rei/guzi/internal/scrape"
 	"github.com/rei/guzi/internal/store"
+	"github.com/rei/guzi/internal/thumb"
 	"github.com/rei/guzi/internal/translate"
 )
 
@@ -82,6 +83,10 @@ func main() {
 		return
 	}
 
+	thumbs := &thumb.Maker{Src: imgDir, Dir: filepath.Join(dataDir, "thumb")}
+	runner.Done = func(ctx context.Context) { makeThumbs(ctx, st, thumbs) }
+	go makeThumbs(ctx, st, thumbs)
+
 	web, err := fs.Sub(guzi.WebFS, "web")
 	if err != nil {
 		log.Fatal(err)
@@ -91,7 +96,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:    addr,
-		Handler: (&api.Server{Store: st, Runner: runner, ImgDir: imgDir, Web: web, Version: version}).Handler(),
+		Handler: (&api.Server{Store: st, Runner: runner, ImgDir: imgDir, Thumbs: thumbs, Web: web, Version: version}).Handler(),
 	}
 	go func() {
 		<-ctx.Done()
@@ -107,6 +112,27 @@ func main() {
 	go schedule(ctx, st, runner, interval)
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
+	}
+}
+
+// makeThumbs scales the pictures of the front page ahead of the first visit.
+// Those of theme pages are made when asked for.
+func makeThumbs(ctx context.Context, st *store.Store, m *thumb.Maker) {
+	ts, err := st.ListThemes(ctx, "")
+	if err != nil {
+		log.Printf("thumbs: %v", err)
+		return
+	}
+	for _, t := range ts {
+		if t.Cover != "" {
+			_, _ = m.File(ctx, "cover", t.Cover)
+		}
+		for _, f := range t.Thumbs {
+			_, _ = m.File(ctx, "mini", f)
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
 

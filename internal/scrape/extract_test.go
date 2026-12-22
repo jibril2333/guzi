@@ -126,6 +126,24 @@ func TestMeta(t *testing.T) {
 	}
 }
 
+func TestMetaTour(t *testing.T) {
+	period, venue := Meta([]Token{
+		{Text: "開催期間"},
+		{Text: "【東京/新宿】2026年12月4日～12月20日"},
+		{Text: "【大阪/なんば】2027年1月22日～1月31日"},
+		{Text: "会場"},
+		{Text: "【東京/新宿】新宿マルイ アネックス"},
+		{Text: "【大阪/なんば】なんばマルイ"},
+		{Text: "公式サイト"},
+	})
+	if period != "【東京/新宿】2026年12月4日～12月20日 / 【大阪/なんば】2027年1月22日～1月31日" {
+		t.Errorf("period = %q", period)
+	}
+	if venue != "【東京/新宿】新宿マルイ アネックス / 【大阪/なんば】なんばマルイ" {
+		t.Errorf("venue = %q", venue)
+	}
+}
+
 func TestYenSignPrice(t *testing.T) {
 	p := page(t, `<html><body><main>
 <img src="/goods/p1.jpg"><p>パンフレット（豪華版）</p><p>¥2,800(税込)</p>
@@ -165,13 +183,19 @@ func body0(doc *html.Node) *html.Node { return body(doc) }
 
 func TestHeaderName(t *testing.T) {
 	for line, want := range map[string]string{
-		"描き下ろしデスクマット めぐみん の詳細":          "描き下ろしデスクマット めぐみん",
-		"アクリルスタンド(全4種)":                 "アクリルスタンド(全4種)",
-		"エポスカードの概要":                     "",
-		"コレクションフィギュアRICHが登場":            "",
-		"特典イラストカードは選べる?":                "",
-		"季節呼び起こす一幕を飾るキャンバスプレート他 9月発売":   "",
-		"【アニスト】「 モフフサぬいぐるみ 全5種」商品一覧ページ": "",
+		"描き下ろしデスクマット めぐみん の詳細":                       "描き下ろしデスクマット めぐみん",
+		"アクリルスタンド(全4種)":                              "アクリルスタンド(全4種)",
+		"エポスカードの概要":                                  "",
+		"コレクションフィギュアRICHが登場":                         "",
+		"特典イラストカードは選べる?":                             "",
+		"A賞 かぐや フィギュア(約18cm)が先行公開":                   "A賞 かぐや フィギュア(約18cm)",
+		"【E賞】岸波白野 ぬいジェニック（サイズ：約12cm）":                "【E賞】岸波白野 ぬいジェニック（サイズ：約12cm）",
+		"フレームサイズ：約100×120mm以内":                       "",
+		"※ポストカードはレシートの合算不可":                          "",
+		"「鬼滅の刃」童磨のプライズフィギュア第2弾 2026.12.22 Tue 19:25": "",
+		"取り扱い店舗のカードはInstagramで確認可能":                  "",
+		"季節呼び起こす一幕を飾るキャンバスプレート他 9月発売":                "",
+		"【アニスト】「 モフフサぬいぐるみ 全5種」商品一覧ページ":              "",
 	} {
 		if got, _, _ := headerName(line); got != want {
 			t.Errorf("headerName(%q) = %q, want %q", line, got, want)
@@ -189,5 +213,29 @@ func TestMenuTable(t *testing.T) {
 <section class="extend-area"><ul class="topics-5line"><li><a href="/2"><p>『アルプスの少女ハイジ』ぬいぐるみショルダーバッグ</p><p>4,389円</p></a></li></ul></section></body></html>`)
 	if got := strings.Join(names(p.Items), "|"); got != "ドリンク購入特典のオリジナルステッカー" {
 		t.Errorf("names = %q", got)
+	}
+}
+
+// A heading with name and price, its picture, then a link repeating the name:
+// each price and picture belongs to the heading above it.
+func TestPricedHeadings(t *testing.T) {
+	p := page(t, `<h2>「スターライト・パーティー」先行販売グッズラインナップ</h2><p>会場限定グッズの再販です。</p>
+<h3>ミニブロマイドコレクション 描き下ろし【BOX】6,050円 (税込)</h3><p><img src="/a.jpg"></p><p>ミニブロマイドコレクション【BOX】の詳細</p>
+<h3>アクリルスタンド 全11種 各1,870円 (税込)</h3><p><img src="/b.jpg"></p><p>アクリルスタンドの詳細</p>
+<h3>マフラータオル 2,640円 (税込)</h3><p><img src="/c.jpg"></p>
+<h3>2,000円以上のお買い上げでポストカードをプレゼント</h3>`)
+	want := []struct{ name, price, variants, img string }{
+		{"ミニブロマイドコレクション【BOX】", "6,050円 (税込)", "", "/a.jpg"},
+		{"アクリルスタンド", "各1,870円 (税込)", "全11種", "/b.jpg"},
+		{"マフラータオル", "2,640円 (税込)", "", "/c.jpg"},
+	}
+	if len(p.Items) != len(want) {
+		t.Fatalf("items = %+v", p.Items)
+	}
+	for i, w := range want {
+		it := p.Items[i]
+		if it.Name != w.name || it.Price != w.price || it.Variants != w.variants || len(it.Images) != 1 || !strings.HasSuffix(it.Images[0], w.img) {
+			t.Errorf("item %d = %+v, want %+v", i, it, w)
+		}
 	}
 }

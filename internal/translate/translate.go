@@ -2,7 +2,7 @@
 //
 // Collector vocabulary comes from a glossary; only the Japanese left over
 // after it (product-line names, odd phrasing) goes to Google Translate's
-// keyless endpoint. Each result is cached, so a name is translated once.
+// keyless endpoint. Each such piece is cached, so it is translated once.
 package translate
 
 import (
@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -33,7 +34,12 @@ type Translator struct {
 	keys []string
 	mu   sync.Mutex
 	last time.Time
+	down time.Time // no requests before this: the last one was refused
 }
+
+// pause is how long the translation service is left alone after a failure.
+// Names met meanwhile keep their Japanese parts until the next refresh.
+const pause = 5 * time.Minute
 
 func New(s *store.Store) *Translator {
 	keys := make([]string, 0, len(glossary))
@@ -89,20 +95,12 @@ func insideWord(s string, i, j int) bool {
 	return kata(before) || kata(after)
 }
 
-// ZH returns the Chinese rendering of ja, or "" when nothing usable came
-// back.
+// ZH returns the Chinese rendering of ja. The glossary is applied afresh every
+// time, so a term added to it reaches names already stored; what it leaves
+// over is translated by machine once and remembered.
 func (t *Translator) ZH(ctx context.Context, ja string) string {
-	ja = strings.TrimSpace(ja)
-	if ja == "" {
-		return ""
-	}
-	if zh, via, ok := t.S.Translation(ctx, ja); ok && via != "partial" {
-		return zh
-	}
-	g := t.gloss(ja)
-	runes := []rune(g)
+	runes := []rune(t.gloss(strings.TrimSpace(ja)))
 	var out strings.Builder
-	via := "glossary"
 	inGloss := false
 	for i := 0; i < len(runes); {
 		r := runes[i]
@@ -124,20 +122,40 @@ func (t *Translator) ZH(ctx context.Context, ja string) string {
 		}
 		run := string(runes[i:j])
 		if hasKana {
-			if zh, err := t.google(ctx, run); err == nil && zh != "" {
-				run = zh
-				if via == "glossary" {
-					via = "google"
-				}
-			} else {
-				via = "partial"
-			}
+			run = t.machine(ctx, run)
 		}
 		out.WriteString(run)
 		i = j
 	}
-	zh := strings.TrimSpace(out.String())
-	_ = t.S.PutTranslation(ctx, ja, zh, via)
+	return strings.TrimSpace(out.String())
+}
+
+// machine translates a piece of Japanese, or returns it as it is when no
+// translation can be had.
+func (t *Translator) machine(ctx context.Context, ja string) string {
+	if zh, ok := particles[ja]; ok {
+		return zh
+	}
+	if zh, via, ok := t.S.Translation(ctx, ja); ok && via == "google" {
+		return zh
+	}
+	t.mu.Lock()
+	down := time.Now().Before(t.down)
+	t.mu.Unlock()
+	if down {
+		return ja
+	}
+	zh, err := t.google(ctx, ja)
+	if err != nil {
+		log.Printf("translate: %v", err)
+		t.mu.Lock()
+		t.down = time.Now().Add(pause)
+		t.mu.Unlock()
+	}
+	if err != nil || zh == "" {
+		return ja // asked again next time
+	}
+	_ = t.S.PutTranslation(ctx, ja, zh, "google")
 	return zh
 }
 

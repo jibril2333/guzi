@@ -27,6 +27,7 @@ type Page struct {
 	Title   string
 	Cover   string
 	Items   []RawItem
+	Price   string // of a page without items: the one price it states
 	Images  []string
 	Period  string
 	Venue   string
@@ -34,8 +35,11 @@ type Page struct {
 	Links   []string // outbound links in the content area
 }
 
+// yen matches an amount: 1,100円, 2万4750円, 3万円.
+const yen = `[0-9０-９][0-9０-９,，]*\s*(?:万\s*[0-9０-９,，]*\s*)?円`
+
 var (
-	priceRe    = regexp.MustCompile(`[0-9０-９][0-9０-９,，]*\s*円|[¥￥]\s*[0-9０-９][0-9０-９,，]*`)
+	priceRe    = regexp.MustCompile(yen + `|[¥￥]\s*[0-9０-９][0-9０-９,，]*`)
 	variantsRe = regexp.MustCompile(`全\s*[0-9０-９]+\s*種(類)?`)
 	markerRe   = regexp.MustCompile(`^[■◆●◇□▼▽★☆◎◉▶▷►・✧]+\s*`)
 	nameTagRe  = regexp.MustCompile(`^[【\[［]?\s*(商品名|品名|アイテム名|グッズ名)\s*[】\]］]?\s*[：:]?\s*`)
@@ -50,8 +54,16 @@ var (
 	// Questions of an FAQ block, section headings, links to other articles or
 	// list pages.
 	otherPageRe = regexp.MustCompile(`[?？]$|\d{1,2}月(発売|開催)$|(の概要|の内容|のラインナップ|商品概要|が登場)$|商品一覧`)
-	// "〇〇の詳細" heads the section about 〇〇.
-	detailRe = regexp.MustCompile(`\s*の詳細$`)
+	// Lines that carry a goods word but are something else: notes, sizes,
+	// conditions, and headlines of other articles with their time of day.
+	notNameRe = regexp.MustCompile(`^[※＊]|^[^（(【]{0,10}サイズ\s*[：:]|(可能|不可|禁止)$|更新[）)]$|` +
+		`20\d\d\.\d{1,2}\.\d{1,2} (Mon|Tue|Wed|Thu|Fri|Sat|Sun)|発売開始[!！]|も対象[!！]|受付中$|` +
+		`が.{0,20}(登場|店頭販売|賞に)[!！]?$|(とは|ラインナップ[!！]?)$|(ゲット|必見|情報|参加|フィギュアに)[!！]$|チャンスも`)
+	// "〇〇の詳細" heads the section about 〇〇, "〇〇が先行公開" its first look.
+	detailRe = regexp.MustCompile(`\s*(の詳細|が先行公開)$`)
+	// A heading may state name and price in one line:
+	// "ミニブロマイドコレクション【BOX】6,050円 (税込)".
+	headPriceRe = regexp.MustCompile(`^(.*?)\s*((?:各|単品)?\s*` + yen + `(?:\s*[（(]税込[）)])?)$`)
 )
 
 // Words that name a kind of goods. A short line carrying one of them, near a
@@ -144,7 +156,7 @@ func headerName(line string) (name string, strong, ok bool) {
 		return "", false, false
 	}
 	if fieldRe.MatchString(s) || sentenceRe.MatchString(s) || stopRe.MatchString(s) ||
-		notItemRe.MatchString(s) || labelColonRe.MatchString(s) || otherPageRe.MatchString(s) {
+		notItemRe.MatchString(s) || labelColonRe.MatchString(s) || otherPageRe.MatchString(s) || notNameRe.MatchString(line) {
 		return "", false, false
 	}
 	if priceRe.MatchString(s) && !marked {
@@ -195,16 +207,36 @@ func cleanPrice(line string) string {
 // ExtractItems reads items from reading-order tokens.
 func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 	type head struct {
-		idx  int
-		name string
+		idx         int
+		name        string
+		line, price string // of a heading stating both
 	}
 	var heads []head
+	open := false // the last head is a priced heading whose section goes on
 	for i, t := range toks {
 		if t.Text == "" {
 			continue
 		}
-		name, strong, ok := headerName(t.Text)
+		line, price := t.Text, ""
+		if t.Heading {
+			open = false
+			if m := headPriceRe.FindStringSubmatch(line); m != nil {
+				line, price = m[1], m[2]
+			}
+		}
+		name, strong, ok := headerName(line)
 		if !ok {
+			continue
+		}
+		if price != "" && name != "" {
+			heads = append(heads, head{i, name, line, cleanPrice(price)})
+			open = true
+			continue
+		}
+		// "〇〇の詳細" links to the product of the section, and names it
+		// without the notes a heading adds.
+		if open && detailRe.MatchString(line) {
+			heads[len(heads)-1].name = name
 			continue
 		}
 		if name == "" { // 【商品名】 on its own line: the name is the next line.
@@ -240,7 +272,8 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 		if len(heads) > 0 && norm(stripWork(heads[len(heads)-1].name, pre)) == norm(stripWork(name, pre)) {
 			continue
 		}
-		heads = append(heads, head{i, name})
+		heads = append(heads, head{idx: i, name: name})
+		open = false
 	}
 	if len(heads) == 0 {
 		return nil
@@ -263,8 +296,8 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 		if k+1 < len(heads) {
 			end = heads[k+1].idx
 		}
-		it := RawItem{Name: stripWork(h.name, pre)}
-		if m := variantsRe.FindString(h.name); m != "" {
+		it := RawItem{Name: stripWork(h.name, pre), Price: h.price}
+		if m := variantsRe.FindString(h.name + " " + h.line); m != "" {
 			it.Variants = width.Fold.String(strings.ReplaceAll(m, " ", ""))
 		}
 		var specs []string
@@ -474,6 +507,7 @@ var (
 	// so "期間は地域によって…" is not read as a 期間 label.
 	periodRe = regexp.MustCompile(`^[■◆●◇【\[［<＜✧・]*\s*(開催期間|販売期間|開催日時|開催日程|開催日|実施期間|展開期間|キャンペーン期間|受付期間|予約受付期間|予約期間|販売日|発売日|発売時期|登場時期|配布期間|期間)\s*(?:[】\]］>＞]\s*[：:｜|]?|[：:｜|]|\s|$)\s*(.*)$`)
 	venueRe  = regexp.MustCompile(`^[■◆●◇【\[［<＜✧・]*\s*(開催場所|開催店舗|実施店舗|展開店舗|取扱店舗|取扱い店舗|取り扱い店舗|販売場所|販売店舗|対象店舗|会場|場所)\s*(?:[】\]］>＞]\s*[：:｜|]?|[：:｜|]|\s|$)\s*(.*)$`)
+	placeRe  = regexp.MustCompile(`^【[^】]+】.`)
 	noteRe   = regexp.MustCompile(`^(※|＊|\*|は|が|を|に|の|も|へ)`)
 	// Section titles that follow a label when the real value is a table.
 	sectionRe = regexp.MustCompile(`^\S{0,8}(詳細|情報|一覧|概要|ラインナップ|について)$`)
@@ -485,7 +519,7 @@ func labelled(toks []Token, re *regexp.Regexp) string {
 		if m == nil {
 			continue
 		}
-		v := strings.TrimSpace(m[2])
+		v, at := strings.TrimSpace(m[2]), i
 		if v == "" {
 			// Skip notes under the label; a heading means the value is a
 			// table or list this reader does not follow.
@@ -495,7 +529,7 @@ func labelled(toks []Token, re *regexp.Regexp) string {
 					continue
 				}
 				if !toks[j].Heading && !sectionRe.MatchString(tx) {
-					v = tx
+					v, at = tx, j
 				}
 				break
 			}
@@ -507,13 +541,24 @@ func labelled(toks []Token, re *regexp.Regexp) string {
 		if _, _, isItem := headerName(v); isItem {
 			continue
 		}
-		if utf8.RuneCountInString(v) > 120 {
-			v = string([]rune(v)[:120]) + "…"
+		// One line per shop of a tour: 【東京/新宿】…, 【大阪/梅田】….
+		for j := at + 1; placeRe.MatchString(v) && j < len(toks) && placeRe.MatchString(toks[j].Text) && !toks[j].Heading; j++ {
+			if periodRe.MatchString(toks[j].Text) || venueRe.MatchString(toks[j].Text) {
+				break
+			}
+			v += " / " + toks[j].Text
+		}
+		if utf8.RuneCountInString(v) > labelMax {
+			v = string([]rune(v)[:labelMax]) + "…"
 		}
 		return v
 	}
 	return ""
 }
+
+// labelMax is the length a period or venue is cut to; a tour of ten shops
+// fits.
+const labelMax = 400
 
 // Meta reads the campaign period and venue from labelled lines.
 func Meta(toks []Token) (period, venue string) {
@@ -574,6 +619,12 @@ func ExtractPage(doc *html.Node, base *url.URL, pre *regexp.Regexp) Page {
 		root = textRoot(body(doc))
 		toks = Linearize(root, base)
 		p.Items = ExtractItems(toks, pre)
+	}
+	if len(p.Items) == 0 {
+		p.Items = proseItems(toks)
+	}
+	if len(p.Items) == 0 {
+		p.Price = onlyPrice(toks)
 	}
 	for _, t := range toks {
 		if t.Img != "" {

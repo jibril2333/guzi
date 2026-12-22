@@ -26,6 +26,8 @@ type Runner struct {
 	Tr        *translate.Translator
 	Ntfy      *notify.Ntfy
 	PublicURL string
+	// Done, if set, is called after every finished refresh.
+	Done func(context.Context)
 
 	mu      sync.Mutex
 	running bool
@@ -78,6 +80,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err == nil {
 		r.markSeeded(ctx)
 	}
+	if r.Done != nil {
+		r.Done(ctx)
+	}
 	return err
 }
 
@@ -88,9 +93,13 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 		return st, err
 	}
 	for _, w := range watches {
-		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), log: func(f string, a ...any) {
+		rules := "rules:" + w.ID
+		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), reread: r.Store.Meta(ctx, rules) != rulesVersion, log: func(f string, a ...any) {
 			log.Printf("[%s] "+f, append([]any{w.ID}, a...)...)
 		}}
+		if err := r.retouch(ctx, e, w); err != nil {
+			return st, err
+		}
 		var cands []Candidate
 		for _, src := range w.Sources {
 			var cs []Candidate
@@ -162,6 +171,9 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 					e.log("merged %q into %q", h.Title, t.Title)
 				}
 			}
+			if e.reread {
+				items = keepLineUp(items, held)
+			}
 			isNew, added, err := r.Store.SaveTheme(ctx, t, items, absorbed...)
 			if err != nil {
 				e.log("save %s: %v", t.Key, err)
@@ -172,10 +184,63 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 				st.NewThemes++
 			}
 			e.log("%s %q: %d items (+%d)", map[bool]string{true: "new", false: "updated"}[isNew], t.Title, len(items), added)
+			if e.reread {
+				added = 0 // read better, not announced now
+			}
 			r.announce(ctx, w, t, len(items), isNew, added)
+		}
+		if ctx.Err() == nil && e.reread {
+			_ = r.Store.SetMeta(ctx, rules, rulesVersion)
 		}
 	}
 	return st, nil
+}
+
+// keepLineUp prefers the stored line-up of an older announcement when its page
+// has since lost most of it.
+func keepLineUp(items []store.Item, held []*store.Theme) []store.Item {
+	for _, h := range held {
+		if pastRefresh(h.Announced) && len(items)*2 < len(h.Items) {
+			items = h.Items
+		}
+	}
+	return items
+}
+
+// retouch brings the stored items of a watch in line with the current rules:
+// names that are not goods go, and Chinese names follow the glossary.
+// Announcements past their refresh window are not read again, so corrections
+// reach them here.
+func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
+	themes, err := r.Store.WatchThemes(ctx, w.ID)
+	if err != nil {
+		return err
+	}
+	for _, t := range themes {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var items []store.Item
+		changed := false
+		for _, it := range t.Items {
+			if notNameRe.MatchString(it.Name) {
+				e.log("dropped item %q from %q", it.Name, t.Title)
+				changed = true
+				continue
+			}
+			if zh := r.Tr.ZH(ctx, it.Name); zh != it.NameZh {
+				it.NameZh, changed = zh, true
+			}
+			items = append(items, it)
+		}
+		if !changed {
+			continue
+		}
+		if err := r.Store.SetItems(ctx, t.ID, items); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n int, isNew bool, added int) {
@@ -514,6 +579,18 @@ func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*
 	t.Kind = primary.Kind
 	if t.Kind == "" {
 		t.Kind = classify(primary.Title, t.Summary)
+	}
+
+	if best == nil && len(pages) > 0 {
+		if name := headlineProduct(primary.Title, w.Keywords); name != "" {
+			p := pages[0]
+			it := RawItem{Name: name, Price: p.Price}
+			if u := firstUsable(p.Images); u != "" {
+				it.Images = []string{u}
+			}
+			p.Items = []RawItem{it}
+			best = &p
+		}
 	}
 
 	used := map[string]bool{}

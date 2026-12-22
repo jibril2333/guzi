@@ -90,11 +90,17 @@ var noFollowRe = regexp.MustCompile(`(?i)(^|\.)(x\.com|twitter\.com|youtube\.com
 // disappear.
 const refreshDays = 60
 
+// rulesVersion numbers the extraction rules. Raise it when a change corrects
+// what earlier versions read wrongly: each watch then reads its older pages
+// once more.
+const rulesVersion = "2"
+
 type env struct {
-	s   *store.Store
-	f   *Fetcher
-	pre *regexp.Regexp
-	log func(format string, a ...any)
+	s      *store.Store
+	f      *Fetcher
+	pre    *regexp.Regexp
+	reread bool // the rules changed: read pages past their window too
+	log    func(format string, a ...any)
 }
 
 // page states for an article URL
@@ -113,10 +119,15 @@ func (e *env) pageState(ctx context.Context, u, date string) int {
 	if status == "skip" {
 		return pageSkip
 	}
-	if t, err := time.Parse("2006-01-02", date); err == nil && time.Since(t) > refreshDays*24*time.Hour {
+	if pastRefresh(date) && !e.reread {
 		return pageStub
 	}
 	return pageFetch
+}
+
+func pastRefresh(date string) bool {
+	t, err := time.Parse("2006-01-02", date)
+	return err == nil && time.Since(t) > refreshDays*24*time.Hour
 }
 
 // partnerPages follows outbound links of an announcement to the pages that

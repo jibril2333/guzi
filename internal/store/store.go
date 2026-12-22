@@ -291,20 +291,42 @@ UPDATE themes SET first_seen = min(first_seen, (SELECT first_seen FROM themes WH
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE theme_id = ?`, id); err != nil {
-		return false, 0, err
-	}
-	for i, it := range items {
+	for _, it := range items {
 		if !old[it.Name] {
 			added++
 		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO items (theme_id, pos, name, name_zh, price, variants, spec, images, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, i, it.Name, it.NameZh, it.Price, it.Variants, it.Spec, mustJSON(nonNil(it.Images)), it.Src); err != nil {
-			return false, 0, err
-		}
+	}
+	if err := putItems(ctx, tx, id, items); err != nil {
+		return false, 0, err
 	}
 	return isNew, added, tx.Commit()
+}
+
+// SetItems replaces the items of a theme and nothing else about it.
+func (s *Store) SetItems(ctx context.Context, themeID int64, items []Item) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := putItems(ctx, tx, themeID, items); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func putItems(ctx context.Context, tx *sql.Tx, themeID int64, items []Item) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE theme_id = ?`, themeID); err != nil {
+		return err
+	}
+	for i, it := range items {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO items (theme_id, pos, name, name_zh, price, variants, spec, images, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			themeID, i, it.Name, it.NameZh, it.Price, it.Variants, it.Spec, mustJSON(nonNil(it.Images)), it.Src); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nonNil(v []string) []string {

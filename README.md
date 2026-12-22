@@ -7,6 +7,11 @@ the front page shows one card per announcement (a *theme*) with its cover and
 product thumbnails; a theme page lists every product with its picture,
 Japanese name, Chinese translation, price and specs.
 
+The front page is divided by the announced period: 未结束 (the default, which
+includes announcements without a readable closing day), 进行中, 即将截止
+(closing within 14 days, soonest first) and 已结束. Days are counted in Japan
+time.
+
 Single Go binary with an embedded SPA, SQLite, and a local image store.
 
 ## Watches
@@ -67,7 +72,10 @@ not fetched again.
    and pictures, and reads a short line naming a kind of goods (アクリル,
    缶バッジ, タペストリー …) as a product when a price, spec line or picture is
    next to it. Whether pictures sit above or below their product name is
-   decided per page.
+   decided per page. A page without a line-up is searched for goods named in
+   its sentences ("「IGGY TOTE」23,100円", "グッズは、A、B、C など"); failing that,
+   a headline announcing a single product supplies it, with the page's price
+   when it states only one.
 4. **Merging.** Announcements of one campaign become one theme, however many
    sources carry it (`internal/scrape/merge.go`). Two are taken to be about the
    same event when they name the same lottery, announce the same kind of event
@@ -88,13 +96,24 @@ not fetched again.
    the existing theme, and themes found to be one campaign are merged: sources
    and pictures add up and the longest line-up stays.
 5. **Images** are downloaded once and kept under `data/img/`; announcement
-   pages are taken down after a campaign, the archive is not.
+   pages are taken down after a campaign, the archive is not. Lists and tables
+   show copies scaled to their frame, made after each refresh and kept under
+   `data/thumb/`; that directory can be deleted at any time. A theme's cover
+   and the full-screen view use the original.
 6. **Translation.** Item names are rendered in Chinese with a collector
    glossary (`internal/translate/glossary.go`: 缶バッジ → 吧唧, アクリルスタンド
-   → 亚克力立牌, トレーディング → 盲抽 …); Japanese left over goes to Google
-   Translate's keyless endpoint. Results are cached in the database.
+   → 亚克力立牌, トレーディング → 盲抽 …); only the Japanese
+   left over goes to Google Translate's keyless endpoint, and that piece is
+   cached in the database. The glossary is applied anew each time, so an
+   addition reaches every stored name.
+7. **Period.** The announced period is kept as written, and its first and last
+   day are read from it when served (`internal/period`): omitted years follow
+   the announcement date, and a tour with several stops ends with its last one.
 
 Article pages are re-read for 60 days after their announcement, then frozen.
+Every refresh still applies the current rules for product names and the
+glossary to the items of older themes, and raising `rulesVersion`
+(`internal/scrape/sources.go`) has each watch read its older pages once more.
 
 ## Running
 

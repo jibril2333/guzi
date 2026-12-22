@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rei/guzi/internal/store"
+	"github.com/rei/guzi/internal/translate"
 )
 
 func items(names ...string) []RawItem {
@@ -251,7 +252,7 @@ func TestRunMergesStoredThemes(t *testing.T) {
 	save("collabo-cafe.com", "https://news.example/other", "作品 ポップアップストア in 大阪 11月3日より開催!", "2026-10-30", "", "缶バッジ")
 	save("PR TIMES", srv.URL+"/sale", "作品など人気タイトルが最大93…", "2026-07-23", "")
 
-	r := &Runner{Store: st, F: NewFetcher(), Img: &Images{Dir: t.TempDir(), Store: st, F: NewFetcher()}}
+	r := &Runner{Store: st, F: NewFetcher(), Img: &Images{Dir: t.TempDir(), Store: st, F: NewFetcher()}, Tr: translate.New(st)}
 	for run := 1; run <= 2; run++ {
 		if err := r.Run(ctx); err != nil {
 			t.Fatal(err)
