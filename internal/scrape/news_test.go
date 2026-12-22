@@ -37,6 +37,8 @@ func TestIsGoodsTitle(t *testing.T) {
 		"Fate/Grand Order ぬーどるストッパーフィギュア アサシン/光のコヤンスカヤ 最終再臨 箱無し": false,
 		"ウルトラジャンプ2027年1月特大号発売!!『The JOJOLands』最新話掲載!":            false, // a magazine
 		"『無職転生』蛇足編最終４巻が本日発売！":                                    false,
+		"「シュタゲ」などNintendo Switchの人気タイトルが最大93%オフ":                 false, // a sale
+		"「超！めちゃトクSALE」クーポンキャンペーン第2弾は『呪術廻戦』など":                    false,
 		"「魔法使いの夜」コミックス 第1巻 2月17日発売!":                             true,
 		"ウルトラジャンプ1月特大号 応募者全員サービス！『特製Tシャツ』":                       true,
 		"劇場用ポスタービジュアルを公開！":                                       false,

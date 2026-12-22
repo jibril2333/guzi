@@ -47,8 +47,9 @@ var (
 	notItemRe = regexp.MustCompile(`クレジット|決済|支払|払い|ログイン|会員|送料|配送|応募|抽選|当選|整理券`)
 	// "場所：…", "日時：…" — a labelled fact, not a product name.
 	labelColonRe = regexp.MustCompile(`^[\p{Han}\p{Katakana}ー]{1,6}\s*[：:]`)
-	// Questions of an FAQ block, links to other articles or list pages.
-	otherPageRe = regexp.MustCompile(`[?？]$|\d{1,2}月(発売|開催)$|商品一覧`)
+	// Questions of an FAQ block, section headings, links to other articles or
+	// list pages.
+	otherPageRe = regexp.MustCompile(`[?？]$|\d{1,2}月(発売|開催)$|(の概要|の内容|のラインナップ|商品概要|が登場)$|商品一覧`)
 	// "〇〇の詳細" heads the section about 〇〇.
 	detailRe = regexp.MustCompile(`\s*の詳細$`)
 )

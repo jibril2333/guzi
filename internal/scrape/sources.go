@@ -31,7 +31,7 @@ type Candidate struct {
 
 var (
 	goodsTitleRe = regexp.MustCompile(`(?i)グッズ|物販|タイアップ|コラボ|POP ?UP|ポップアップ|(^|[^サ])プライズ|くじ|フェア|ショップ|SHOP|ストア|STORE|カフェ|CAFE|バンドル|ムビチケ|前売券|特典|ノベルティ|発売|販売|展開|商品|受注|予約|キャンペーン|Soundtrack|サウンドトラック|Blu-ray|DVD|フィギュア|ぬいぐるみ`)
-	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
+	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|クーポン|最大\d+[%％]|\d+[%％]\s?(OFF|オフ|引)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
 	goodsBodyRe  = regexp.MustCompile(`円|グッズ|商品|販売|発売|プライズ|ノベルティ|特典|景品`)
 	// Titles that announce goods on their own: a pop-up shop whose line-up
 	// is "to be announced" is still news worth tracking.
