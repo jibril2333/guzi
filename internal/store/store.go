@@ -1,0 +1,471 @@
+// Package store keeps watches, themes and their items in SQLite.
+package store
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+// Source is one place a watch's announcements are read from.
+//
+//	aniplex  URL           an Aniplex-built official site (news/ + goods/ + novelty/)
+//	site     URL [, Goods]  any official site: its news list, optionally its goods page
+//	prtimes  Keyword       PR TIMES keyword search
+//	news     Keyword [, URL] news sites by keyword; URL pins the collabo-cafe title page
+type Source struct {
+	Type    string `json:"type"`
+	URL     string `json:"url,omitempty"`
+	Goods   string `json:"goods,omitempty"`
+	Keyword string `json:"keyword,omitempty"` // comma-separated for several searches
+	Title   string `json:"title,omitempty"`   // site: title of the goods-page theme
+	Kind    string `json:"kind,omitempty"`    // site: kind of the goods-page theme
+}
+
+type Watch struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	NameZh   string   `json:"nameZh"`
+	Keywords []string `json:"keywords"`
+	Sources  []Source `json:"sources"`
+}
+
+// Link is a source page shown on a theme.
+type Link struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+type Item struct {
+	Name     string   `json:"name"`
+	NameZh   string   `json:"nameZh"`
+	Price    string   `json:"price"`
+	Variants string   `json:"variants"`
+	Spec     string   `json:"spec"`
+	Images   []string `json:"images"`
+	Src      string   `json:"src,omitempty"`
+}
+
+type Theme struct {
+	ID        int64    `json:"id"`
+	WatchID   string   `json:"watchId"`
+	Key       string   `json:"key"`
+	Title     string   `json:"title"`
+	Kind      string   `json:"kind"`
+	Announced string   `json:"announced"`
+	Period    string   `json:"period"`
+	Venue     string   `json:"venue"`
+	Summary   string   `json:"summary"`
+	Cover     string   `json:"cover"`
+	Gallery   []string `json:"gallery"`
+	Sources   []Link   `json:"sources"`
+	FirstSeen int64    `json:"firstSeen"`
+	UpdatedAt int64    `json:"updatedAt"`
+
+	ItemCount int      `json:"itemCount"`
+	Thumbs    []string `json:"thumbs,omitempty"`
+	Items     []Item   `json:"items,omitempty"`
+}
+
+type Store struct {
+	DB *sql.DB
+}
+
+func Open(path string) (*Store, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	if err := migrateThemeKey(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	return &Store{DB: db}, nil
+}
+
+// migrateThemeKey rebuilds a themes table from the first version, whose key
+// was unique across all watches, so a key becomes unique per watch. Foreign
+// keys are off while the table is swapped, or dropping it would delete every
+// item.
+func migrateThemeKey(ctx context.Context, db *sql.DB) error {
+	var ddl string
+	err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='themes'`).Scan(&ddl)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(ddl, "UNIQUE") {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer db.ExecContext(ctx, `PRAGMA foreign_keys=ON`)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`CREATE TABLE themes_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  watch_id TEXT NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
+  key TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'goods',
+  announced TEXT NOT NULL DEFAULT '', period TEXT NOT NULL DEFAULT '', venue TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '', gallery TEXT NOT NULL DEFAULT '[]',
+  sources TEXT NOT NULL DEFAULT '[]', first_seen INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+		`INSERT INTO themes_new SELECT id, watch_id, key, title, kind, announced, period, venue, summary, cover, gallery, sources, first_seen, updated_at FROM themes`,
+		`DROP TABLE themes`,
+		`ALTER TABLE themes_new RENAME TO themes`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Close() error { return s.DB.Close() }
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// --- watches ---
+
+// UpsertWatch inserts or refreshes a watch definition.
+func (s *Store) UpsertWatch(ctx context.Context, w Watch) error {
+	_, err := s.DB.ExecContext(ctx, `
+INSERT INTO watches (id, name, name_zh, keywords, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET name=excluded.name, name_zh=excluded.name_zh,
+  keywords=excluded.keywords, sources=excluded.sources`,
+		w.ID, w.Name, w.NameZh, mustJSON(w.Keywords), mustJSON(w.Sources), time.Now().Unix())
+	return err
+}
+
+func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources FROM watches ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Watch
+	for rows.Next() {
+		var w Watch
+		var kw, src string
+		if err := rows.Scan(&w.ID, &w.Name, &w.NameZh, &kw, &src); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(kw), &w.Keywords)
+		_ = json.Unmarshal([]byte(src), &w.Sources)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// --- themes ---
+
+// FindTheme returns the theme whose key, or one of whose source links, is
+// any of urls. A theme first seen through a press release keeps its key when
+// the official announcement later becomes its primary source.
+func (s *Store) FindTheme(ctx context.Context, watchID string, urls []string) (id int64, key string, err error) {
+	if len(urls) == 0 {
+		return 0, "", sql.ErrNoRows
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(urls)), ",")
+	args := make([]any, 0, len(urls)*2+1)
+	args = append(args, watchID)
+	for _, u := range urls {
+		args = append(args, u)
+	}
+	for _, u := range urls {
+		args = append(args, u)
+	}
+	err = s.DB.QueryRowContext(ctx, `
+SELECT id, key FROM themes
+WHERE watch_id = ? AND (key IN (`+ph+`)
+   OR EXISTS (SELECT 1 FROM json_each(themes.sources) j WHERE json_extract(j.value, '$.url') IN (`+ph+`)))
+ORDER BY id LIMIT 1`, args...).Scan(&id, &key)
+	return id, key, err
+}
+
+// SaveTheme writes a theme and replaces its items. It reports whether the
+// theme is new and how many item names were not there before.
+func (s *Store) SaveTheme(ctx context.Context, t *Theme, items []Item) (isNew bool, added int, err error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, 0, err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().Unix()
+	var id int64
+	err = tx.QueryRowContext(ctx, `SELECT id FROM themes WHERE watch_id = ? AND key = ?`, t.WatchID, t.Key).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		isNew = true
+		res, err := tx.ExecContext(ctx, `
+INSERT INTO themes (watch_id, key, title, kind, announced, period, venue, summary, cover, gallery, sources, first_seen, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.WatchID, t.Key, t.Title, t.Kind, t.Announced, t.Period, t.Venue, t.Summary, t.Cover,
+			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), now, now)
+		if err != nil {
+			return false, 0, err
+		}
+		id, _ = res.LastInsertId()
+	case err != nil:
+		return false, 0, err
+	default:
+		if _, err := tx.ExecContext(ctx, `
+UPDATE themes SET title=?, kind=?, announced=?, period=?, venue=?, summary=?, cover=?, gallery=?, sources=?, updated_at=?
+WHERE id=?`,
+			t.Title, t.Kind, t.Announced, t.Period, t.Venue, t.Summary, t.Cover,
+			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), now, id); err != nil {
+			return false, 0, err
+		}
+	}
+	t.ID = id
+
+	old := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM items WHERE theme_id = ?`, id)
+	if err != nil {
+		return false, 0, err
+	}
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil {
+			old[n] = true
+		}
+	}
+	rows.Close()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE theme_id = ?`, id); err != nil {
+		return false, 0, err
+	}
+	for i, it := range items {
+		if !old[it.Name] {
+			added++
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO items (theme_id, pos, name, name_zh, price, variants, spec, images, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, i, it.Name, it.NameZh, it.Price, it.Variants, it.Spec, mustJSON(nonNil(it.Images)), it.Src); err != nil {
+			return false, 0, err
+		}
+	}
+	return isNew, added, tx.Commit()
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func nonNilLinks(v []Link) []Link {
+	if v == nil {
+		return []Link{}
+	}
+	return v
+}
+
+const themeCols = `t.id, t.watch_id, t.key, t.title, t.kind, t.announced, t.period, t.venue, t.summary,
+  t.cover, t.gallery, t.sources, t.first_seen, t.updated_at`
+
+func scanTheme(sc interface{ Scan(...any) error }, t *Theme, extra ...any) error {
+	var gallery, sources string
+	dest := []any{&t.ID, &t.WatchID, &t.Key, &t.Title, &t.Kind, &t.Announced, &t.Period, &t.Venue,
+		&t.Summary, &t.Cover, &gallery, &sources, &t.FirstSeen, &t.UpdatedAt}
+	if err := sc.Scan(append(dest, extra...)...); err != nil {
+		return err
+	}
+	_ = json.Unmarshal([]byte(gallery), &t.Gallery)
+	_ = json.Unmarshal([]byte(sources), &t.Sources)
+	return nil
+}
+
+// ListThemes returns every theme, newest announcement first, with an item
+// count and up to four item images for the card.
+func (s *Store) ListThemes(ctx context.Context, watchID string) ([]Theme, error) {
+	q := `SELECT ` + themeCols + `, (SELECT COUNT(*) FROM items i WHERE i.theme_id = t.id)
+FROM themes t`
+	var args []any
+	if watchID != "" {
+		q += ` WHERE t.watch_id = ?`
+		args = append(args, watchID)
+	}
+	q += ` ORDER BY CASE WHEN t.announced = '' THEN date(t.first_seen, 'unixepoch') ELSE t.announced END DESC, t.id DESC`
+	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []Theme
+	for rows.Next() {
+		var t Theme
+		if err := scanTheme(rows, &t, &t.ItemCount); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range out {
+		r, err := s.DB.QueryContext(ctx, `SELECT images FROM items WHERE theme_id = ? AND images != '[]' ORDER BY pos LIMIT 4`, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		for r.Next() {
+			var js string
+			var imgs []string
+			if r.Scan(&js) == nil && json.Unmarshal([]byte(js), &imgs) == nil && len(imgs) > 0 {
+				out[i].Thumbs = append(out[i].Thumbs, imgs[0])
+			}
+		}
+		r.Close()
+	}
+	return out, nil
+}
+
+func (s *Store) GetTheme(ctx context.Context, id int64) (*Theme, error) {
+	var t Theme
+	row := s.DB.QueryRowContext(ctx, `SELECT `+themeCols+` FROM themes t WHERE t.id = ?`, id)
+	if err := scanTheme(row, &t); err != nil {
+		return nil, err
+	}
+	items, err := s.themeItems(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	t.Items = items
+	t.ItemCount = len(items)
+	return &t, nil
+}
+
+func (s *Store) themeItems(ctx context.Context, themeID int64) ([]Item, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT name, name_zh, price, variants, spec, images, src FROM items WHERE theme_id = ? ORDER BY pos`, themeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Item{}
+	for rows.Next() {
+		var it Item
+		var imgs string
+		if err := rows.Scan(&it.Name, &it.NameZh, &it.Price, &it.Variants, &it.Spec, &imgs, &it.Src); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(imgs), &it.Images)
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// ItemsBySrc returns the stored items of the theme with this key, indexed by
+// product page. Sources that need one request per product use it to skip
+// products already fetched.
+func (s *Store) ItemsBySrc(ctx context.Context, key string) (map[string]Item, error) {
+	out := map[string]Item{}
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM themes WHERE key = ?`, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.themeItems(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.Src != "" {
+			out[it.Src] = it
+		}
+	}
+	return out, nil
+}
+
+// --- images ---
+
+func (s *Store) ImageFile(ctx context.Context, url string) (string, bool) {
+	var f string
+	if err := s.DB.QueryRowContext(ctx, `SELECT file FROM images WHERE url = ?`, url).Scan(&f); err != nil {
+		return "", false
+	}
+	return f, true
+}
+
+func (s *Store) PutImage(ctx context.Context, url, file string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO images (url, file) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET file=excluded.file`, url, file)
+	return err
+}
+
+// --- translations ---
+
+func (s *Store) Translation(ctx context.Context, ja string) (zh, via string, ok bool) {
+	if err := s.DB.QueryRowContext(ctx, `SELECT zh, via FROM translations WHERE ja = ?`, ja).Scan(&zh, &via); err != nil {
+		return "", "", false
+	}
+	return zh, via, true
+}
+
+func (s *Store) PutTranslation(ctx context.Context, ja, zh, via string) error {
+	_, err := s.DB.ExecContext(ctx, `
+INSERT INTO translations (ja, zh, via) VALUES (?, ?, ?)
+ON CONFLICT(ja) DO UPDATE SET zh=excluded.zh, via=excluded.via`, ja, zh, via)
+	return err
+}
+
+// --- pages ---
+
+func (s *Store) PageStatus(ctx context.Context, url string) (status string, checkedAt int64, ok bool) {
+	if err := s.DB.QueryRowContext(ctx, `SELECT status, checked_at FROM pages WHERE url = ?`, url).Scan(&status, &checkedAt); err != nil {
+		return "", 0, false
+	}
+	return status, checkedAt, true
+}
+
+func (s *Store) SetPage(ctx context.Context, url, status string) error {
+	_, err := s.DB.ExecContext(ctx, `
+INSERT INTO pages (url, status, checked_at) VALUES (?, ?, ?)
+ON CONFLICT(url) DO UPDATE SET status=excluded.status, checked_at=excluded.checked_at`, url, status, time.Now().Unix())
+	return err
+}
+
+// --- meta ---
+
+func (s *Store) Meta(ctx context.Context, k string) string {
+	var v string
+	_ = s.DB.QueryRowContext(ctx, `SELECT v FROM meta WHERE k = ?`, k).Scan(&v)
+	return v
+}
+
+func (s *Store) SetMeta(ctx context.Context, k, v string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
+	return err
+}

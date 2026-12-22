@@ -1,0 +1,185 @@
+name: Build image (GHCR)
+
+# push 到 main → 在 GitHub 自己的 runner 上按架构分别构建 → 合并成多架构镜像推到 GHCR
+# → 经 Tailscale 通知 NAS 上的 watchtower 拉取 → 等 NAS 报出本次提交的版本号。
+#
+# NAS 不执行本仓库的任何代码,只拉取构建好的镜像;CI 拿到的只是"让 watchtower 更新带标签的
+# 容器"这一个能力,没有 shell,也碰不到 Docker socket。
+#
+# 登录 Tailscale 用的是 GitHub 为每次运行签发的 OIDC 令牌,仓库里没有 Tailscale 密钥。
+#
+# 需要的 secret / 变量由 `nas-deploy repo <owner/repo> <port>` 一次写好:
+#   secrets: NAS_WATCHTOWER_TOKEN, NAS_HOST
+#   vars:    TS_CLIENT_ID, TS_AUDIENCE(都不是密钥), NAS_APP_PORT, NAS_WATCHTOWER_PORT,
+#            (可选) NAS_HEALTH_PATH,默认 /healthz
+#
+# 应用约定:镜像接收构建参数 GIT_SHA,健康检查接口的响应体里包含这个值。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - ".gitignore"
+  workflow_dispatch:
+
+concurrency:
+  group: ghcr-image
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 只按 digest 推送、不打标签:两个架构各自都不是完整镜像,由 merge 统一打标签。
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max
+
+      - name: Save the digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/$(echo '${{ steps.build.outputs.digest }}' | sed 's|sha256:||')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the manifest list
+        run: |
+          cd /tmp/digests
+          # shellcheck disable=SC2046
+          docker buildx imagetools create \
+            -t "${{ env.IMAGE }}:latest" \
+            -t "${{ env.IMAGE }}:${{ github.sha }}" \
+            $(printf "${{ env.IMAGE }}@sha256:%s " *)
+
+  deploy-nas:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write   # 向 GitHub 申请 OIDC 令牌
+    steps:
+      - name: Is the NAS configured?
+        id: check
+        run: |
+          if [ -n "${{ vars.TS_CLIENT_ID }}" ] && [ -n "${{ vars.TS_AUDIENCE }}" ] \
+             && [ -n "${{ secrets.NAS_WATCHTOWER_TOKEN }}" ] && [ -n "${{ secrets.NAS_HOST }}" ] \
+             && [ -n "${{ vars.NAS_APP_PORT }}" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "NAS 推送未配置,跳过。镜像已推到 GHCR,watchtower 会在下一次轮询时拉取。"
+          fi
+
+      # Tailscale 拒绝令牌时,下一步只会报 "sudo failed with exit code 1"。先打印本次运行的
+      # 身份,便于和 Trust credentials 里的 Subject 对照。令牌本身不输出,audience 也不是
+      # Tailscale 的,不能用来登录。
+      - name: Show the identity GitHub issues
+        if: steps.check.outputs.ok == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=subject-check" \
+          | jq -r '.value | split(".")[1] | gsub("-"; "+") | gsub("_"; "/")
+                   | . + "==="[0:(4 - length % 4) % 4] | @base64d | fromjson | "sub: " + .sub'
+
+      - name: Join the tailnet
+        if: steps.check.outputs.ok == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+          args: --accept-dns=true
+          ping: ${{ secrets.NAS_HOST }}
+
+      # 第一次构建时 NAS 上还没有这个应用(要等镜像存在后才能装),这时跳过,不算失败。
+      - name: Is the app installed on the NAS?
+        if: steps.check.outputs.ok == 'true'
+        id: installed
+        run: |
+          if curl -s -o /dev/null --max-time 5 "http://${{ secrets.NAS_HOST }}:${{ vars.NAS_APP_PORT }}/"; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "NAS 上端口 ${{ vars.NAS_APP_PORT }} 无响应,应用尚未安装,跳过部署。"
+          fi
+
+      - name: Ask watchtower to update
+        if: steps.installed.outputs.yes == 'true'
+        run: |
+          curl -fsS --max-time 120 \
+            -H "Authorization: Bearer ${{ secrets.NAS_WATCHTOWER_TOKEN }}" \
+            "http://${{ secrets.NAS_HOST }}:${{ vars.NAS_WATCHTOWER_PORT || '8080' }}/v1/update"
+          echo
+
+      # 只等"有响应"会在旧容器上直接通过,所以要等响应体里出现本次提交的 sha。
+      - name: Wait for the NAS to serve THIS build
+        if: steps.installed.outputs.yes == 'true'
+        run: |
+          URL="http://${{ secrets.NAS_HOST }}:${{ vars.NAS_APP_PORT }}${{ vars.NAS_HEALTH_PATH || '/healthz' }}"
+          WANT="${{ github.sha }}"
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 "$URL" 2>/dev/null | grep -q "$WANT"; then
+              echo "NAS is serving $WANT"; exit 0
+            fi
+            [ $((i % 6)) -eq 0 ] && echo "waiting for $WANT…"
+            sleep 5
+          done
+          echo "::error::NAS 在 300 秒内没有报出 $WANT。镜像已发布,检查 NAS 上的 watchtower 和容器日志。"
+          exit 1

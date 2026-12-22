@@ -1,0 +1,14 @@
+# The database and scraped pictures are mounted at runtime, never built in.
+data/
+/guzi
+*.db
+*.db-shm
+*.db-wal
+
+.git/
+.github/
+.claude/
+.gitignore
+.dockerignore
+Dockerfile
+README.md

@@ -1,0 +1,319 @@
+'use strict';
+
+const KINDS = {
+  official: '官方周边',
+  popup: '快闪店',
+  collab: '联动',
+  prize: '景品',
+  kuji: '抽赏',
+  cafe: '餐饮联动',
+  ticket: '预售特典',
+  novelty: '入场特典',
+  music: '音像',
+  shop: '发售',
+  goods: '周边',
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const app = $('#app');
+
+const state = {
+  watches: [],
+  themes: [],
+  watch: localGet('guzi.watch') || '',
+  kind: '',
+  lastVisit: 0,
+};
+
+function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function localSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const img = f => '/img/' + encodeURIComponent(f);
+
+function fmtDate(iso) { return iso ? iso.replaceAll('-', '.') : ''; }
+function dayOf(unix) {
+  const d = new Date(unix * 1000);
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+}
+function themeDate(t) { return t.announced ? fmtDate(t.announced) : dayOf(t.firstSeen); }
+const watchName = w => w ? (w.nameZh || w.name) : '';
+
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(r.status + ' ' + url);
+  return r.json();
+}
+
+// --- top bar ---
+
+function renderWatches() {
+  const nav = $('#watches');
+  if (state.watches.length < 2) { nav.innerHTML = ''; return; }
+  const chips = [{ id: '', name: '全部' }, ...state.watches];
+  nav.innerHTML = chips.map(w =>
+    `<button class="chip" type="button" data-watch="${esc(w.id)}" aria-pressed="${state.watch === w.id}">${esc(w.id ? watchName(w) : w.name)}</button>`
+  ).join('');
+}
+
+$('#watches').addEventListener('click', e => {
+  const b = e.target.closest('[data-watch]');
+  if (!b) return;
+  state.watch = b.dataset.watch;
+  state.kind = '';
+  localSet('guzi.watch', state.watch);
+  renderWatches();
+  if (location.hash.startsWith('#/t/')) location.hash = '#/';
+  else renderList();
+});
+
+function setSync(st) {
+  const btn = $('#refresh');
+  btn.classList.toggle('spinning', st.running);
+  btn.disabled = st.running;
+  const t = st.lastRun ? new Date(st.lastRun * 1000) : null;
+  $('#syncTime').textContent = t
+    ? `更新于 ${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
+    : '';
+}
+
+let polling = null;
+async function pollStatus() {
+  const st = await getJSON('/api/status');
+  setSync(st);
+  if (st.running) {
+    polling = setTimeout(pollStatus, 2000);
+  } else if (polling !== null) {
+    polling = null;
+    await loadThemes();
+    route();
+  }
+}
+
+$('#refresh').addEventListener('click', async () => {
+  setSync({ ...(await getJSON('/api/refresh', { method: 'POST' })), running: true });
+  polling = setTimeout(pollStatus, 1500);
+});
+
+// --- list ---
+
+function visibleThemes() {
+  return state.themes.filter(t => !state.watch || t.watchId === state.watch);
+}
+
+function renderList() {
+  document.title = '谷子';
+  const all = visibleThemes();
+  const counts = {};
+  for (const t of all) counts[t.kind] = (counts[t.kind] || 0) + 1;
+  const kinds = Object.keys(KINDS).filter(k => counts[k]);
+  if (state.kind && !counts[state.kind]) state.kind = '';
+  const shown = state.kind ? all.filter(t => t.kind === state.kind) : all;
+
+  const filters = kinds.length > 1
+    ? `<div class="filters">${[['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])].map(([k, label, n]) =>
+        `<button class="chip" type="button" data-kind="${k}" aria-pressed="${state.kind === k}">${label}<span class="n">${n}</span></button>`
+      ).join('')}</div>`
+    : '';
+
+  if (!shown.length) {
+    app.innerHTML = filters + '<p class="empty">暂无主题</p>';
+    return;
+  }
+  app.innerHTML = filters + `<div class="grid">${shown.map(card).join('')}</div>`;
+}
+
+function card(t) {
+  const isNew = state.lastVisit && t.firstSeen > state.lastVisit;
+  const thumbs = (t.thumbs || []).slice(0, t.itemCount > 4 ? 3 : 4);
+  const more = t.itemCount - thumbs.length;
+  const cover = t.cover
+    ? `<img src="${img(t.cover)}" alt="" loading="lazy">`
+    : '';
+  return `<a class="card" href="#/t/${t.id}">
+    <div class="cover">${cover}
+      <span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>
+      ${isNew ? '<span class="dot" aria-label="新"></span>' : ''}
+    </div>
+    ${thumbs.length ? `<div class="thumbs">${thumbs.map(f => `<img src="${img(f)}" alt="" loading="lazy">`).join('')}${thumbs.length && more > 0 ? `<span class="more">+${more}</span>` : ''}</div>` : ''}
+    <div class="card-body">
+      ${!state.watch && state.watches.length > 1 ? `<div class="card-work">${esc(watchName(state.watches.find(w => w.id === t.watchId)))}</div>` : ''}
+      <h3 class="card-title">${esc(t.title)}</h3>
+      <div class="card-meta">
+        <span>${themeDate(t)}</span>
+        ${t.period ? `<span class="period">${esc(t.period)}</span>` : ''}
+        <span class="count">${t.itemCount} 件</span>
+      </div>
+    </div>
+  </a>`;
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-kind]');
+  if (!b) return;
+  state.kind = b.dataset.kind;
+  renderList();
+});
+
+// --- detail ---
+
+async function renderTheme(id) {
+  let t;
+  try {
+    t = await getJSON('/api/themes/' + id);
+  } catch {
+    app.innerHTML = '<a class="back" href="#/">' + backIcon + '返回</a><p class="empty">暂无该主题</p>';
+    return;
+  }
+  document.title = t.title + ' · 谷子';
+  const watch = state.watches.find(w => w.id === t.watchId);
+  const facts = [
+    ['作品', esc(watchName(watch))],
+    ['公布', t.announced ? fmtDate(t.announced) : ''],
+    ['期间', esc(t.period)],
+    ['地点', esc(t.venue)],
+    ['来源', `<span class="links">${(t.sources || []).map(s =>
+      `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}${extIcon}</a>`).join('')}</span>`],
+  ].filter(([, v]) => v);
+
+  const items = t.items || [];
+  const rows = items.map((it, i) => {
+    const imgs = it.images || [];
+    const ph = imgs.length
+      ? `<div class="ph" data-item="${i}"><img src="${img(imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
+      : '<div class="ph none"></div>';
+    const variants = it.variants && !it.name.includes(it.variants) ? it.variants : '';
+    const spec = [variants, ...(it.spec ? it.spec.split(' / ') : [])].filter(Boolean)
+      .map(s => `<span>${esc(s)}</span>`).join('');
+    return `<tr>
+      <td class="img">${ph}</td>
+      <td class="name">${esc(it.name)}</td>
+      <td class="zh">${esc(it.nameZh)}</td>
+      <td class="price">${esc(it.price)}</td>
+      <td class="spec">${spec}</td>
+    </tr>`;
+  }).join('');
+
+  const gallery = t.gallery || [];
+  const cover = t.cover ? `<div class="hero-cover" data-cover><img src="${img(t.cover)}" alt=""></div>` : '';
+
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <section class="hero">
+      ${cover}
+      <div class="hero-info">
+        <div><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span></div>
+        <h1>${esc(t.title)}</h1>
+        <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+        ${t.summary ? `<p class="summary">${esc(t.summary)}</p>` : ''}
+      </div>
+    </section>
+    <section class="section">
+      <h2>品项<span class="n">${items.length} 件</span></h2>
+      ${items.length ? `<table class="items">
+        <thead><tr><th>图片</th><th>品项</th><th>中文</th><th>价格</th><th>规格</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>` : '<p class="empty">暂无品项</p>'}
+    </section>
+    ${gallery.length ? `<section class="section">
+      <h2>图片<span class="n">${gallery.length} 张</span></h2>
+      <div class="gallery">${gallery.map((f, i) => `<button type="button" data-gallery="${i}"><img src="${img(f)}" alt="" loading="lazy"></button>`).join('')}</div>
+    </section>` : ''}`;
+
+  app.onclick = e => {
+    const ph = e.target.closest('[data-item]');
+    if (ph) {
+      const it = items[+ph.dataset.item];
+      openLightbox(it.images.map(f => ({ src: img(f), caption: it.nameZh ? `${it.name} · ${it.nameZh}` : it.name })), 0);
+      return;
+    }
+    const g = e.target.closest('[data-gallery]');
+    if (g) {
+      openLightbox(gallery.map(f => ({ src: img(f), caption: '' })), +g.dataset.gallery);
+      return;
+    }
+    if (e.target.closest('[data-cover]')) {
+      openLightbox([t.cover, ...gallery].map(f => ({ src: img(f), caption: '' })), 0);
+    }
+  };
+}
+
+const backIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const extIcon = '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+// --- lightbox ---
+
+const lb = { el: $('#lightbox'), list: [], i: 0 };
+function openLightbox(list, i) {
+  if (!list.length) return;
+  lb.list = list; lb.i = i;
+  showLightbox();
+  lb.el.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function showLightbox() {
+  const cur = lb.list[lb.i];
+  $('img', lb.el).src = cur.src;
+  $('figcaption', lb.el).textContent = cur.caption + (lb.list.length > 1 ? `  ${lb.i + 1} / ${lb.list.length}` : '');
+  $('.lb-prev', lb.el).hidden = lb.list.length < 2;
+  $('.lb-next', lb.el).hidden = lb.list.length < 2;
+}
+function closeLightbox() {
+  lb.el.hidden = true;
+  document.body.style.overflow = '';
+}
+function step(d) {
+  lb.i = (lb.i + d + lb.list.length) % lb.list.length;
+  showLightbox();
+}
+lb.el.addEventListener('click', e => {
+  if (e.target.closest('.lb-prev')) step(-1);
+  else if (e.target.closest('.lb-next')) step(1);
+  else if (e.target.closest('.lb-close') || e.target === lb.el || e.target.tagName === 'FIGURE') closeLightbox();
+});
+document.addEventListener('keydown', e => {
+  if (lb.el.hidden) return;
+  if (e.key === 'Escape') closeLightbox();
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+});
+
+// --- routing ---
+
+let listScroll = 0;
+function route() {
+  closeLightbox();
+  app.onclick = null;
+  const m = location.hash.match(/^#\/t\/(\d+)/);
+  if (m) {
+    renderTheme(m[1]).then(() => window.scrollTo(0, 0));
+  } else {
+    renderList();
+    window.scrollTo(0, listScroll);
+  }
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('scroll', () => {
+  if (!location.hash.startsWith('#/t/')) listScroll = window.scrollY;
+}, { passive: true });
+
+async function loadThemes() {
+  state.themes = await getJSON('/api/themes');
+}
+
+(async function init() {
+  // Themes first seen after the previous visit get a dot for this session.
+  const prev = +localGet('guzi.lastVisit') || 0;
+  state.lastVisit = prev;
+  localSet('guzi.lastVisit', String(Math.floor(Date.now() / 1000)));
+
+  const [watches, , st] = await Promise.all([getJSON('/api/watches'), loadThemes(), getJSON('/api/status')]);
+  state.watches = watches;
+  if (state.watch && !watches.some(w => w.id === state.watch)) state.watch = '';
+  renderWatches();
+  setSync(st);
+  if (st.running) polling = setTimeout(pollStatus, 2000);
+  route();
+})();

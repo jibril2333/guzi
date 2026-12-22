@@ -1,0 +1,659 @@
+package scrape
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/rei/guzi/internal/notify"
+	"github.com/rei/guzi/internal/store"
+	"github.com/rei/guzi/internal/translate"
+)
+
+// Runner refreshes every watch.
+type Runner struct {
+	Store     *store.Store
+	F         *Fetcher
+	Img       *Images
+	Tr        *translate.Translator
+	Ntfy      *notify.Ntfy
+	PublicURL string
+
+	mu      sync.Mutex
+	running bool
+	last    Status
+}
+
+// Status describes the latest run.
+type Status struct {
+	Running    bool   `json:"running"`
+	StartedAt  int64  `json:"startedAt"`
+	FinishedAt int64  `json:"finishedAt"`
+	NewThemes  int    `json:"newThemes"`
+	Themes     int    `json:"themes"`
+	Error      string `json:"error,omitempty"`
+}
+
+func (r *Runner) Status() Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.last
+	s.Running = r.running
+	return s
+}
+
+// Run refreshes all watches. A run already in progress makes it a no-op.
+func (r *Runner) Run(ctx context.Context) error {
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		return nil
+	}
+	r.running = true
+	r.last = Status{StartedAt: time.Now().Unix()}
+	r.mu.Unlock()
+
+	st, err := r.run(ctx)
+	st.FinishedAt = time.Now().Unix()
+	if err != nil {
+		st.Error = err.Error()
+	}
+	r.mu.Lock()
+	r.running = false
+	r.last = st
+	r.mu.Unlock()
+	_ = r.Store.SetMeta(context.Background(), "last_run", fmt.Sprint(st.FinishedAt))
+	return err
+}
+
+func (r *Runner) run(ctx context.Context) (Status, error) {
+	st := Status{StartedAt: time.Now().Unix()}
+	watches, err := r.Store.ListWatches(ctx)
+	if err != nil {
+		return st, err
+	}
+	for _, w := range watches {
+		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), log: func(f string, a ...any) {
+			log.Printf("[%s] "+f, append([]any{w.ID}, a...)...)
+		}}
+		var cands []Candidate
+		for _, src := range w.Sources {
+			var cs []Candidate
+			var err error
+			switch src.Type {
+			case "aniplex":
+				cs, err = e.aniplex(ctx, w, src)
+			case "prtimes":
+				cs, err = e.prtimes(ctx, w, src)
+			case "site":
+				cs, err = e.site(ctx, w, src)
+			case "news":
+				cs, err = e.news(ctx, w, src, cands)
+			default:
+				err = fmt.Errorf("unknown source type %q", src.Type)
+			}
+			if err != nil {
+				e.log("%s: %v", src.Type, err)
+			}
+			cands = append(cands, cs...)
+		}
+		for _, group := range cluster(cands, w.Keywords) {
+			live := group[:0:0]
+			for _, c := range group {
+				if !c.Stub {
+					live = append(live, c)
+				}
+			}
+			if len(live) == 0 {
+				continue // nothing re-read: the stored theme stays as it is
+			}
+			if len(live) < len(group) {
+				if err := r.attach(ctx, w, group, live); err != nil {
+					e.log("attach %s: %v", group[0].Key, err)
+				}
+				continue
+			}
+			t, items := r.build(ctx, w, group)
+			isNew, added, err := r.Store.SaveTheme(ctx, t, items)
+			if err != nil {
+				e.log("save %s: %v", t.Key, err)
+				continue
+			}
+			st.Themes++
+			if isNew {
+				st.NewThemes++
+			}
+			e.log("%s %q: %d items (+%d)", map[bool]string{true: "new", false: "updated"}[isNew], t.Title, len(items), added)
+			r.announce(ctx, w, t, len(items), isNew, added)
+		}
+	}
+	return st, nil
+}
+
+func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n int, isNew bool, added int) {
+	if !r.Ntfy.Enabled() {
+		return
+	}
+	// The first run of a watch would announce its whole history.
+	if r.Store.Meta(ctx, "seeded:"+w.ID) == "" {
+		return
+	}
+	var title string
+	switch {
+	case isNew:
+		title = w.Name + " · " + t.Title
+	case added > 0:
+		title = fmt.Sprintf("%s · %s +%d 件", w.Name, t.Title, added)
+	default:
+		return
+	}
+	body := fmt.Sprintf("%s · %d 件", kindLabels[t.Kind], n)
+	if t.Period != "" {
+		body += "\n" + t.Period
+	}
+	if r.PublicURL != "" {
+		body += "\n" + strings.TrimRight(r.PublicURL, "/") + fmt.Sprintf("/#/t/%d", t.ID)
+	}
+	if err := r.Ntfy.Send(ctx, title, body, "package"); err != nil {
+		log.Printf("ntfy: %v", err)
+	}
+}
+
+// MarkSeeded records that a watch's history is in, so later finds are news.
+func (r *Runner) MarkSeeded(ctx context.Context) {
+	ws, _ := r.Store.ListWatches(ctx)
+	for _, w := range ws {
+		if r.Store.Meta(ctx, "seeded:"+w.ID) == "" {
+			_ = r.Store.SetMeta(ctx, "seeded:"+w.ID, fmt.Sprint(time.Now().Unix()))
+		}
+	}
+}
+
+var kindLabels = map[string]string{
+	"official": "官方周边",
+	"popup":    "快闪店",
+	"collab":   "联动",
+	"prize":    "景品",
+	"kuji":     "抽赏",
+	"cafe":     "餐饮联动",
+	"ticket":   "预售特典",
+	"novelty":  "入场特典",
+	"music":    "音像",
+	"shop":     "发售",
+	"goods":    "周边",
+}
+
+var kindRules = []struct {
+	kind string
+	re   *regexp.Regexp
+}{
+	{"novelty", regexp.MustCompile(`入場者特典|来場者特典|入場特典|入プレ`)},
+	{"popup", regexp.MustCompile(`(?i)POP ?UP|ポップアップ|期間限定ショップ|期間限定ストア`)},
+	{"prize", regexp.MustCompile(`(^|[^サ])プライズ|景品|クレーンゲーム`)},
+	{"kuji", regexp.MustCompile(`くじ`)},
+	{"cafe", regexp.MustCompile(`(?i)カフェ|CAFE|飲食|フード|コラボドリンク|ドリンク特典|焼き|夜食|メニュー|出前`)},
+	{"ticket", regexp.MustCompile(`ムビチケ|前売券|入場者特典`)},
+	{"music", regexp.MustCompile(`(?i)Soundtrack|サウンドトラック|主題歌|Blu-ray|DVD`)},
+	{"collab", regexp.MustCompile(`タイアップ|コラボ|×|✕`)},
+	{"shop", regexp.MustCompile(`発売|販売|受注|予約|通販`)},
+}
+
+func classify(texts ...string) string {
+	for _, s := range texts {
+		for _, rule := range kindRules {
+			if rule.re.MatchString(s) {
+				return rule.kind
+			}
+		}
+	}
+	return "goods"
+}
+
+// --- merging announcements of one campaign ---
+
+var (
+	asciiTokRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9.&'-]*[A-Za-z0-9]`)
+	quoteRe    = regexp.MustCompile(`[「『]([^」』]{2,30})[」』]`)
+)
+
+var stopTokens = map[string]bool{
+	"POP": true, "UP": true, "SHOP": true, "STORE": true, "CAFE": true, "THE": true, "AND": true,
+	"VER": true, "NEW": true, "POPUP": true, "POPUPSHOP": true, "POPUPSTORE": true, "TYPE-MOON": true, "UFOTABLE": true, "ANIPLEX": true, "VOL": true,
+	"キャンペーン": true, "コラボ": true, "コラボレーション": true, "タイアップ": true, "アニメーション": true,
+	"グッズ": true, "ショップ": true, "ストア": true, "ポップアップ": true, "プライズ": true, "フェア": true,
+	"イベント": true, "オンライン": true, "ノベルティ": true, "イラスト": true, "ビジュアル": true,
+	"スペシャル": true, "オリジナル": true, "カフェ": true, "メニュー": true, "プレゼント": true,
+	"キャラクター": true, "シリーズ": true, "ラインナップ": true, "ムビチケ": true, "アクリル": true,
+	"スタンド": true, "キーホルダー": true, "ドリンク": true, "フード": true, "バンドル": true,
+	"アニメ": true, "ストアー": true, "オープン": true, "スタート": true, "セット": true, "ポップ": true,
+	// kanji words every announcement uses
+	"劇場": true, "劇場版": true, "公開": true, "記念": true, "開催": true, "決定": true, "発売": true,
+	"販売": true, "予約": true, "限定": true, "新作": true, "最新": true, "本日": true, "全国": true,
+	"店舗": true, "商品": true, "情報": true, "解禁": true, "登場": true, "実施": true, "期間": true,
+	"映画": true, "作品": true, "新規": true, "公式": true, "原作": true, "特別": true, "連続": true,
+	"順次": true, "発表": true, "受付": true, "開始": true, "予定": true, "対象": true, "購入": true,
+	"先行": true, "一般": true, "上映": true, "描": true, "特典": true, "第": true, "弾": true,
+	"大": true, "景品": true, "抽選": true, "応募": true, "配布": true, "注文": true, "回数": true,
+	"応": true, "当": true, "公開記念": true, "公開直前": true, "大人気": true, "人気": true,
+}
+
+// tokens returns the distinctive words of a title: partner names, quoted
+// names, katakana brand words. The work's own name is left out, since every
+// title carries it.
+func tokens(title string, keywords []string) map[string]bool {
+	for _, k := range keywords {
+		title = strings.ReplaceAll(title, k, " ")
+	}
+	out := map[string]bool{}
+	add := func(s string) {
+		s = strings.ToUpper(strings.TrimSpace(s))
+		if s != "" && !stopTokens[s] {
+			out[s] = true
+		}
+	}
+	for _, m := range asciiTokRe.FindAllString(title, -1) {
+		if len(m) >= 2 && !isDigits(m) {
+			add(m)
+		}
+	}
+	// Katakana words of three or more, kanji words of two or more
+	// (出前館, 新宿, 入場者特典): partner and place names.
+	var run []rune
+	kanji := false
+	flush := func() {
+		if (!kanji && len(run) >= 3) || (kanji && len(run) >= 2) {
+			add(string(run))
+		}
+		run = run[:0]
+	}
+	for _, r := range title {
+		isKata := unicode.Is(unicode.Katakana, r) || r == 'ー'
+		isHan := unicode.Is(unicode.Han, r) || r == '々'
+		switch {
+		case isKata && (kanji || len(run) == 0):
+			flush()
+			kanji = false
+			run = append(run, r)
+		case isKata:
+			run = append(run, r)
+		case isHan && (!kanji || len(run) == 0):
+			flush()
+			kanji = true
+			run = append(run, r)
+		case isHan:
+			run = append(run, r)
+		default:
+			flush()
+		}
+	}
+	flush()
+	for _, m := range quoteRe.FindAllStringSubmatch(title, -1) {
+		if q := strings.TrimSpace(m[1]); len([]rune(q)) >= 2 && !strings.ContainsAny(q, "『「") {
+			add(q)
+		}
+	}
+	return out
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func daysApart(a, b string) float64 {
+	ta, err1 := time.Parse("2006-01-02", a)
+	tb, err2 := time.Parse("2006-01-02", b)
+	if err1 != nil || err2 != nil {
+		return 0
+	}
+	return math.Abs(ta.Sub(tb).Hours() / 24)
+}
+
+// cluster groups announcements of one campaign published by different
+// sources: the official tie-up notice, the partner's press release and news
+// write-ups share a partner or place name and land within a few weeks of
+// each other.
+//
+// Each announcement is compared with the primary of every group, never with
+// other members, so one shared word (a character name in two write-ups)
+// cannot chain unrelated campaigns together. Words in two or more official
+// titles are the work's own vocabulary and do not count.
+func cluster(cands []Candidate, keywords []string) [][]Candidate {
+	toks := make([]map[string]bool, len(cands))
+	official := map[string]int{}
+	for i, c := range cands {
+		toks[i] = tokens(c.Title, keywords)
+		if c.Label == "官网" {
+			for t := range toks[i] {
+				official[t]++
+			}
+		}
+	}
+
+	order := make([]int, len(cands))
+	for i := range order {
+		order[i] = i
+	}
+	// Primary sources first, so groups form around them.
+	for i := 1; i < len(order); i++ {
+		for j := i; j > 0 && cands[order[j]].Rank < cands[order[j-1]].Rank; j-- {
+			order[j], order[j-1] = order[j-1], order[j]
+		}
+	}
+
+	type group struct {
+		members []int
+		labels  map[string]bool
+	}
+	var groups []*group
+	for _, i := range order {
+		c := cands[i]
+		var best *group
+		bestScore := 0
+		if c.Kind != "official" {
+			for _, g := range groups {
+				p := g.members[0]
+				if g.labels[c.Label] || cands[p].Kind == "official" || daysApart(c.Date, cands[p].Date) > 21 {
+					continue
+				}
+				score := 0
+				if sharesLink(c, cands[p]) {
+					score += 2
+				}
+				for t := range toks[i] {
+					if toks[p][t] && official[t] < 2 {
+						score++
+					}
+				}
+				if score > bestScore {
+					best, bestScore = g, score
+				}
+			}
+		}
+		if best == nil {
+			groups = append(groups, &group{members: []int{i}, labels: map[string]bool{c.Label: true}})
+			continue
+		}
+		best.members = append(best.members, i)
+		best.labels[c.Label] = true
+	}
+
+	out := make([][]Candidate, 0, len(groups))
+	for _, g := range groups {
+		var cs []Candidate
+		for _, i := range g.members {
+			cs = append(cs, cands[i])
+		}
+		out = append(out, cs)
+	}
+	return out
+}
+
+func sharesLink(a, b Candidate) bool {
+	urls := map[string]bool{}
+	for _, p := range a.Pages {
+		urls[p.URL] = true
+	}
+	for _, p := range b.Pages {
+		if urls[p.URL] {
+			return true
+		}
+	}
+	return false
+}
+
+// attach adds announcements found again to the stored theme of the stub
+// they merged with. The stored line-up is replaced only by a longer one.
+func (r *Runner) attach(ctx context.Context, w store.Watch, group, live []Candidate) error {
+	var keys []string
+	for _, c := range group {
+		keys = append(keys, c.Key)
+	}
+	nt, nitems := r.build(ctx, w, live)
+	id, _, err := r.Store.FindTheme(ctx, w.ID, keys)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, _, err := r.Store.SaveTheme(ctx, nt, nitems)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	t, err := r.Store.GetTheme(ctx, id)
+	if err != nil {
+		return err
+	}
+	items := t.Items
+	t.Items = nil
+	have := map[string]bool{}
+	for _, l := range t.Sources {
+		have[l.URL] = true
+	}
+	for _, l := range nt.Sources {
+		if !have[l.URL] {
+			have[l.URL] = true
+			t.Sources = append(t.Sources, l)
+		}
+	}
+	if len(nitems) > len(items) {
+		items = nitems
+	}
+	if t.Cover == "" {
+		t.Cover = nt.Cover
+	}
+	_, added, err := r.Store.SaveTheme(ctx, t, items)
+	if err == nil && added > 0 {
+		log.Printf("[%s] updated %q: %d items (+%d)", w.ID, t.Title, len(items), added)
+		r.announce(ctx, w, t, len(items), false, added)
+	}
+	return err
+}
+
+// enrich fills an item's missing price, variant count, specs and picture
+// from the same product on another page of the theme: a news write-up may
+// list more products, the press release their prices.
+func enrich(best *Page, pages []Page) {
+	items := best.Items
+	for i := range items {
+		a := norm(rankRe.ReplaceAllString(variantsRe.ReplaceAllString(items[i].Name, ""), ""))
+		if len([]rune(a)) < 4 {
+			continue
+		}
+		for _, p := range pages {
+			if p.URL == best.URL {
+				continue // siblings on one page are different products
+			}
+			for _, o := range p.Items {
+				b := norm(rankRe.ReplaceAllString(variantsRe.ReplaceAllString(o.Name, ""), ""))
+				if b == "" || !(strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+					continue
+				}
+				if items[i].Price == "" {
+					items[i].Price = o.Price
+				}
+				if items[i].Variants == "" {
+					items[i].Variants = o.Variants
+				}
+				if items[i].Spec == "" {
+					items[i].Spec = o.Spec
+				}
+				if len(items[i].Images) == 0 {
+					items[i].Images = o.Images
+				}
+			}
+		}
+	}
+}
+
+var (
+	adImgRe = regexp.MustCompile(`(?i)app-?banner|/bnr/|/banners?/|anisto|footer|sidebar|default|noimage|no_image|og1500|ogp?\.(png|jpe?g)`)
+	// WordPress thumbnail sizes up to 320px wide: related-article cards.
+	thumbImgRe = regexp.MustCompile(`-([0-9]{2,3})x[0-9]{2,3}\.(jpe?g|png|webp)`)
+)
+
+// usableImg reports whether a picture can stand for a theme: not an ad,
+// not a related article's thumbnail.
+func usableImg(u string) bool {
+	if adImgRe.MatchString(u) {
+		return false
+	}
+	if m := thumbImgRe.FindStringSubmatch(u); m != nil {
+		if w, _ := strconv.Atoi(m[1]); w <= 320 {
+			return false
+		}
+	}
+	return true
+}
+
+func firstUsable(imgs []string) string {
+	for _, u := range imgs {
+		if usableImg(u) {
+			return u
+		}
+	}
+	return ""
+}
+
+func hostLabel(u string) string {
+	pu, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	return strings.TrimPrefix(pu.Hostname(), "www.")
+}
+
+// build turns a group of announcements into a theme with local images and
+// translated item names.
+func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*store.Theme, []store.Item) {
+	primary := group[0]
+	t := &store.Theme{WatchID: w.ID, Key: primary.Key, Title: primary.Title, Announced: primary.Date}
+
+	// Keep the key a theme already has: it may have been first seen through
+	// what is now a secondary source.
+	var keys []string
+	for _, c := range group {
+		keys = append(keys, c.Key)
+	}
+	if _, key, err := r.Store.FindTheme(ctx, w.ID, keys); err == nil {
+		t.Key = key
+	}
+
+	var pages []Page
+	ownSite := map[string]bool{} // pages of the work's own site
+	for _, c := range group {
+		t.Sources = append(t.Sources, store.Link{Label: c.Label, URL: c.Key})
+		for i, p := range c.Pages {
+			pages = append(pages, p)
+			if i == 0 && c.Label == "官网" {
+				ownSite[p.URL] = true
+			}
+			if i > 0 {
+				t.Sources = append(t.Sources, store.Link{Label: hostLabel(p.URL), URL: p.URL})
+			}
+		}
+		if t.Announced == "" || (c.Date != "" && c.Date < t.Announced) {
+			t.Announced = c.Date
+		}
+	}
+
+	// Items come from the single page listing the most of them; merging
+	// lists from different pages would duplicate products spelled two ways.
+	var best *Page
+	for i := range pages {
+		if len(pages[i].Items) > 0 && (best == nil || len(pages[i].Items) > len(best.Items)) {
+			best = &pages[i]
+		}
+	}
+	for _, p := range pages {
+		if t.Period == "" {
+			t.Period = p.Period
+		}
+		if t.Venue == "" {
+			t.Venue = p.Venue
+		}
+		if t.Summary == "" {
+			t.Summary = p.Summary
+		}
+	}
+	t.Kind = primary.Kind
+	if t.Kind == "" {
+		t.Kind = classify(primary.Title, t.Summary)
+	}
+
+	used := map[string]bool{}
+	var items []store.Item
+	if best != nil {
+		enrich(best, pages)
+		for _, ri := range best.Items {
+			it := store.Item{Name: ri.Name, Price: ri.Price, Variants: ri.Variants, Spec: ri.Spec, Src: ri.Src}
+			for _, u := range ri.Images {
+				used[u] = true
+				if f := r.Img.Local(ctx, u, best.URL); f != "" {
+					it.Images = append(it.Images, f)
+				}
+			}
+			it.NameZh = r.Tr.ZH(ctx, it.Name)
+			items = append(items, it)
+		}
+	}
+
+	// Cover. An official site's share image is the same for every page, so
+	// its article's own first picture is used; elsewhere the share image is
+	// the article's header picture, while the first picture on the page may
+	// be the outlet's own banner.
+	var coverURL, coverRef string
+	for _, p := range pages {
+		pick := ""
+		if ownSite[p.URL] {
+			pick = firstUsable(p.Images)
+		} else if p.Cover != "" && !adImgRe.MatchString(p.Cover) {
+			pick = p.Cover
+		} else {
+			pick = firstUsable(p.Images)
+		}
+		if pick != "" {
+			coverURL, coverRef = pick, p.URL
+			break
+		}
+	}
+	if coverURL != "" {
+		t.Cover = r.Img.Local(ctx, coverURL, coverRef)
+	}
+	if t.Cover == "" {
+		for _, it := range items {
+			if len(it.Images) > 0 {
+				t.Cover = it.Images[0]
+				break
+			}
+		}
+	}
+
+	// Gallery: every other picture on the announcement pages, less ads and
+	// related-article thumbnails.
+	seen := map[string]bool{t.Cover: true}
+	for _, p := range pages {
+		for _, u := range p.Images {
+			if used[u] || len(t.Gallery) >= 30 || u == coverURL || !usableImg(u) {
+				continue
+			}
+			if f := r.Img.Local(ctx, u, p.URL); f != "" && !seen[f] {
+				seen[f] = true
+				t.Gallery = append(t.Gallery, f)
+			}
+		}
+	}
+	return t, items
+}

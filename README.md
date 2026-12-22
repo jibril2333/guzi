@@ -1,0 +1,124 @@
+# guzi
+
+Tracks newly announced goods for followed works, games and characters, and
+lists them by announcement. Goods are published in batches around an
+occasion — a collab, a pop-up shop, a prize line-up, the theatre release — so
+the front page shows one card per announcement (a *theme*) with its cover and
+product thumbnails; a theme page lists every product with its picture,
+Japanese name, Chinese translation, price and specs.
+
+Single Go binary with an embedded SPA, SQLite, and a local image store.
+
+## Watches
+
+A watch is one followed title with keywords and sources. Watches are defined
+in `defaultWatches` (`cmd/guzi/main.go`) and upserted on every start.
+
+| Source type | Fields | Reads |
+|-------------|--------|-------|
+| `news`      | `keyword` (comma-separated for several searches), optional `url` | News sites by keyword, with no per-title setup: Bing News RSS queried with the keyword plus グッズ / コラボ / くじ / プライズ / POP UP / 発売, and the title's list pages on collabo-cafe.com. A list page is found from each collabo-cafe article Bing returns ("〇〇の記事一覧") and remembered, so a franchise split into several series there (Fate/Grand Order, Fate/strange Fake…) gets all of them; `url` (comma-separated) pins them instead. |
+| `prtimes`   | `keyword` (comma-separated) | PR TIMES keyword search. Only releases whose title contains one of the watch's keywords are read. |
+| `site`      | `url` and/or `goods`, optional `title`, `kind` | Any official site: `url` is its news list; articles are the links under that list's path (three list pages deep), dated by the list or by the article URL. `goods` is a goods or bonus page read with the generic extractor and kept as one theme named `title`, of kind `kind` (`official` by default, `novelty` for theatre bonuses). |
+| `aniplex`   | `url` | An Aniplex-built official site (`news/?article_id=`, `goods/?item_id=`): news articles, `goods/` by category with per-product prices, and `novelty/` (theatre bonuses). |
+
+Adding a title takes a name and keywords; `news` and `prtimes` then work as
+they are. An official site adds the announcements made only there:
+
+```go
+{
+	ID:       "frieren",
+	Name:     "葬送のフリーレン",
+	NameZh:   "葬送的芙莉莲",
+	Keywords: []string{"葬送のフリーレン", "フリーレン"},
+	Sources: []store.Source{
+		{Type: "site", URL: "https://frieren-anime.jp/news/"},
+		{Type: "prtimes", Keyword: "葬送のフリーレン"},
+		{Type: "news", Keyword: "葬送のフリーレン"},
+	},
+},
+```
+
+One announcement can belong to several watches — a crossover lottery shows
+under both works — because a theme's key is unique per watch.
+
+Keyword sources (`news`, `prtimes`) only take announcements from the last 180
+days; shop and flea-market listings, advertising blocks and affiliate product
+lists on article pages are left out.
+
+Republishing outlets (portal copies of press releases) and personal blogs are
+skipped, and a headline that repeats one already found from another source is
+not fetched again.
+
+## How a theme is built
+
+1. **Discovery.** Each source yields announcements. Official news is kept when
+   its title names goods (グッズ, POP UP, タイアップ, プライズ, ムビチケ …) and
+   is not about screenings or broadcasts; titles that do not settle it are
+   checked against the article body.
+2. **Partner pages.** An official tie-up notice usually only links to the
+   partner's page, which carries the line-up. Up to two outbound links per
+   article are followed (social networks and app stores are not).
+3. **Item extraction.** One generic extractor reads every page: it finds the
+   element holding most of the price / 商品名 evidence, flattens it into lines
+   and pictures, and reads a short line naming a kind of goods (アクリル,
+   缶バッジ, タペストリー …) as a product when a price, spec line or picture is
+   next to it. Whether pictures sit above or below their product name is
+   decided per page.
+4. **Merging.** The official notice, the partner's press release and news
+   write-ups of one campaign become one theme when their titles share a
+   distinctive word — a partner or place name in katakana, kanji or Latin
+   letters (GiGO, 出前館, 新宿) — and they were published within three weeks
+   of each other. Groups form around the highest-ranked source (official site,
+   then PR TIMES, then news), and each announcement is compared with a group's
+   primary only, so a character name shared by two write-ups cannot chain
+   separate campaigns together. Items come from the page listing the most
+   products; a missing price, variant count or picture is filled from the same
+   product on another page of the theme.
+   Announcements past their refresh window stay in the grouping as stubs, so a
+   late write-up joins the existing theme instead of creating a second one.
+5. **Images** are downloaded once and kept under `data/img/`; announcement
+   pages are taken down after a campaign, the archive is not.
+6. **Translation.** Item names are rendered in Chinese with a collector
+   glossary (`internal/translate/glossary.go`: 缶バッジ → 吧唧, アクリルスタンド
+   → 亚克力立牌, トレーディング → 盲抽 …); Japanese left over goes to Google
+   Translate's keyless endpoint. Results are cached in the database.
+
+Article pages are re-read for 60 days after their announcement, then frozen.
+
+## Running
+
+```bash
+go run ./cmd/guzi            # http://127.0.0.1:3020
+go run ./cmd/guzi -once      # refresh every watch, then exit
+```
+
+| Variable | Default | |
+|----------|---------|-|
+| `GUZI_ADDR` | `127.0.0.1:3020` | listen address |
+| `GUZI_DATA` | `data` | database and image directory |
+| `GUZI_SCRAPE_INTERVAL` | `6h` | counted from the last run recorded in the database |
+| `GUZI_NTFY_SERVER` / `GUZI_NTFY_TOPIC` / `GUZI_NTFY_TOKEN` | — | push new themes and added items via ntfy |
+| `GUZI_PUBLIC_URL` | — | base URL used for links in notifications |
+| `GUZI_WEB_DIR` | — | development: serve the SPA from this directory instead of the embedded copy |
+
+The first run of a watch records its history without notifying; later runs
+notify new themes and themes whose line-up grew.
+
+## Docker
+
+`ghcr.io/jibril2333/guzi:latest` is built for amd64 and arm64 on every push to
+`main`. It runs without configuration; the database and pictures live in
+`/data`.
+
+```bash
+docker run -d --name guzi -p 3020:3020 -v guzi-data:/data ghcr.io/jibril2333/guzi:latest
+```
+
+A bind-mounted `/data` has to be writable by the user the container runs as.
+`GET /api/health` reports the commit the image was built from.
+
+## Tests
+
+```bash
+go test ./...
+```
