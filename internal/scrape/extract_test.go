@@ -239,3 +239,31 @@ func TestPricedHeadings(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnPrice(t *testing.T) {
+	for _, c := range []struct{ line, name, want string }{
+		{"アクリルキーホルダー Black outfit ver.：各935円（税込）", "『Fate/strange Fake』アクリルキーホルダー Black outfit ver.", "各935円（税込）"},
+		{"Tシャツ(1種)/3,850円", "メタリックポスター 別カット", ""},
+		{"1パック550円", "トレーディング缶バッジ", "1パック550円"},
+		{"価格：各800円(税抜)", "缶バッジ", "各800円(税抜)"},
+	} {
+		if got := ownPrice(c.line, c.name); got != c.want {
+			t.Errorf("ownPrice(%q, %q) = %q, want %q", c.line, c.name, got, c.want)
+		}
+	}
+}
+
+func TestMarkedPricedLines(t *testing.T) {
+	p := page(t, `<p>■D・D｜ショルダーバッグ：5,900円（税込）</p><p><img src="/a.jpg"></p>
+<p>■護衛チーム モチーフ｜ロングウォレット：6,500円（税込）</p><p><img src="/b.jpg"></p>
+<p>■磁力｜Tシャツ：3,900円（税込）</p><p><img src="/c.jpg"></p>
+<p>・アクリルスタンド（全6種）／価格：各1,980円（税込）</p>
+<p>・フォト風カード(全8種)価格：660円(税込)BOX価格：5,280円(税込)</p>
+<p>・カード発行手数料：550円（税込）</p>`)
+	if len(p.Items) != 4 || p.Items[0].Name != "D・D｜ショルダーバッグ" || p.Items[0].Price != "5,900円（税込）" ||
+		p.Items[1].Name != "磁力｜Tシャツ" || p.Items[1].Price != "3,900円（税込）" ||
+		p.Items[2].Name != "アクリルスタンド（全6種）" || p.Items[2].Price != "各1,980円（税込）" ||
+		p.Items[3].Name != "フォト風カード(全8種)" || p.Items[3].Price != "660円(税込)BOX価格：5,280円(税込)" {
+		t.Errorf("items = %+v", p.Items)
+	}
+}

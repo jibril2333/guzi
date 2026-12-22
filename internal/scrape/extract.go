@@ -37,6 +37,7 @@ type Page struct {
 
 // yen matches an amount: 1,100円, 2万4750円, 3万円.
 const yen = `[0-9０-９][0-9０-９,，]*\s*(?:万\s*[0-9０-９,，]*\s*)?円`
+const taxed = `(?:\s*[（(]税込[）)])?`
 
 var (
 	priceRe    = regexp.MustCompile(yen + `|[¥￥]\s*[0-9０-９][0-9０-９,，]*`)
@@ -58,12 +59,12 @@ var (
 	// conditions, and headlines of other articles with their time of day.
 	notNameRe = regexp.MustCompile(`^[※＊]|^[^（(【]{0,10}サイズ\s*[：:]|(可能|不可|禁止)$|更新[）)]$|` +
 		`20\d\d\.\d{1,2}\.\d{1,2} (Mon|Tue|Wed|Thu|Fri|Sat|Sun)|発売開始[!！]|も対象[!！]|受付中$|` +
-		`が.{0,20}(登場|店頭販売|賞に)[!！]?$|(とは|ラインナップ[!！]?)$|(ゲット|必見|情報|参加|フィギュアに)[!！]$|チャンスも`)
+		`が.{0,20}(登場|店頭販売|賞に)[!！]?$|(とは|手数料|ラインナップ[!！]?)$|(ゲット|必見|情報|参加|フィギュアに)[!！]$|チャンスも`)
 	// "〇〇の詳細" heads the section about 〇〇, "〇〇が先行公開" its first look.
 	detailRe = regexp.MustCompile(`\s*(の詳細|が先行公開)$`)
-	// A heading may state name and price in one line:
-	// "ミニブロマイドコレクション【BOX】6,050円 (税込)".
-	headPriceRe = regexp.MustCompile(`^(.*?)\s*((?:各|単品)?\s*` + yen + `(?:\s*[（(]税込[）)])?)$`)
+	// A heading or marked line may state name and price together:
+	// "ミニブロマイドコレクション【BOX】6,050円 (税込)", "■D・D｜バッグ：5,900円".
+	headPriceRe = regexp.MustCompile(`^(.*?)[\s：:／/]*(?:価格)?[\s：:]*((?:各|単品)?\s*` + yen + taxed + `(?:\s*BOX価格[：:]?\s*` + yen + taxed + `)?)$`)
 )
 
 // Words that name a kind of goods. A short line carrying one of them, near a
@@ -186,6 +187,24 @@ var priceNoiseRe = regexp.MustCompile(`送料|合計|以上お買い上げ|ポ�
 
 var priceLabelRe = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(価格|販売価格|頒布価格|参考価格|金額)\s*[】\]］>＞)）]?\s*[：:]?\s*`)
 
+// ownPrice reads the price of the product name from a line. A line that names
+// a product as well ("Tシャツ(1種)/3,850円") counts only for that one.
+func ownPrice(line, name string) string {
+	loc := priceRe.FindStringIndex(line)
+	before := line[:loc[0]]
+	if !hasVocab(before) || priceLabelRe.MatchString(line) {
+		return cleanPrice(line)
+	}
+	n, b := norm(detailRe.ReplaceAllString(name, "")), norm(strings.TrimRight(before, " 　：:/各"))
+	if !strings.Contains(n, b) && !strings.Contains(b, n) {
+		return ""
+	}
+	if i := strings.LastIndex(before, "各"); i >= 0 && loc[0]-i <= 4 {
+		loc[0] = i
+	}
+	return cleanPrice(line[loc[0]:])
+}
+
 func cleanPrice(line string) string {
 	s := strings.TrimSpace(priceLabelRe.ReplaceAllString(line, ""))
 	if utf8.RuneCountInString(s) <= 40 {
@@ -220,7 +239,9 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 		line, price := t.Text, ""
 		if t.Heading {
 			open = false
-			if m := headPriceRe.FindStringSubmatch(line); m != nil {
+		}
+		if t.Heading || markerRe.MatchString(line) {
+			if m := headPriceRe.FindStringSubmatch(line); m != nil && m[1] != "" {
 				line, price = m[1], m[2]
 			}
 		}
@@ -301,7 +322,7 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 			it.Variants = width.Fold.String(strings.ReplaceAll(m, " ", ""))
 		}
 		var specs []string
-		stopped := false
+		stopped, others := false, false
 		for j := h.idx + 1; j < end; j++ {
 			t := toks[j]
 			if t.Text != "" {
@@ -311,8 +332,9 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 				if stopped {
 					continue
 				}
-				if it.Price == "" && priceLine(t.Text) {
-					it.Price = cleanPrice(t.Text)
+				if it.Price == "" && !others && priceLine(t.Text) {
+					it.Price = ownPrice(t.Text, h.name)
+					others = it.Price == "" // from here on it is about other products
 				}
 				if it.Variants == "" && !noteRe.MatchString(t.Text) && (isField(t.Text) || utf8.RuneCountInString(t.Text) <= 30) {
 					if m := variantsRe.FindString(t.Text); m != "" {
