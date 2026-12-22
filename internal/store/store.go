@@ -97,6 +97,19 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	// PR TIMES moved from prtimes.jp to prtimes.com. A theme stored under both
+	// addresses is left for the next refresh to merge.
+	for _, q := range []string{
+		`UPDATE OR IGNORE themes SET key = replace(key, 'https://prtimes.jp/', 'https://prtimes.com/'),
+  sources = replace(sources, 'https://prtimes.jp/', 'https://prtimes.com/')
+WHERE key LIKE 'https://prtimes.jp/%' OR sources LIKE '%"https://prtimes.jp/%'`,
+		`UPDATE OR IGNORE pages SET url = replace(url, 'https://prtimes.jp/', 'https://prtimes.com/') WHERE url LIKE 'https://prtimes.jp/%'`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("prtimes address: %w", err)
+		}
+	}
 	return &Store{DB: db}, nil
 }
 
@@ -185,33 +198,38 @@ func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
 
 // --- themes ---
 
-// FindTheme returns the theme whose key, or one of whose source links, is
-// any of urls. A theme first seen through a press release keeps its key when
-// the official announcement later becomes its primary source.
-func (s *Store) FindTheme(ctx context.Context, watchID string, urls []string) (id int64, key string, err error) {
-	if len(urls) == 0 {
-		return 0, "", sql.ErrNoRows
+// WatchThemes returns every theme of a watch with its items, oldest first.
+func (s *Store) WatchThemes(ctx context.Context, watchID string) ([]Theme, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+themeCols+` FROM themes t WHERE t.watch_id = ? ORDER BY t.id`, watchID)
+	if err != nil {
+		return nil, err
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(urls)), ",")
-	args := make([]any, 0, len(urls)*2+1)
-	args = append(args, watchID)
-	for _, u := range urls {
-		args = append(args, u)
+	var out []Theme
+	for rows.Next() {
+		var t Theme
+		if err := scanTheme(rows, &t); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, t)
 	}
-	for _, u := range urls {
-		args = append(args, u)
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	err = s.DB.QueryRowContext(ctx, `
-SELECT id, key FROM themes
-WHERE watch_id = ? AND (key IN (`+ph+`)
-   OR EXISTS (SELECT 1 FROM json_each(themes.sources) j WHERE json_extract(j.value, '$.url') IN (`+ph+`)))
-ORDER BY id LIMIT 1`, args...).Scan(&id, &key)
-	return id, key, err
+	for i := range out {
+		if out[i].Items, err = s.themeItems(ctx, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // SaveTheme writes a theme and replaces its items. It reports whether the
-// theme is new and how many item names were not there before.
-func (s *Store) SaveTheme(ctx context.Context, t *Theme, items []Item) (isNew bool, added int, err error) {
+// theme is new and how many item names were not there before. Themes merged
+// into this one are given as absorbed: they are removed, and the date the
+// first of them was seen carries over.
+func (s *Store) SaveTheme(ctx context.Context, t *Theme, items []Item, absorbed ...int64) (isNew bool, added int, err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, 0, err
@@ -247,17 +265,31 @@ WHERE id=?`,
 	t.ID = id
 
 	old := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM items WHERE theme_id = ?`, id)
-	if err != nil {
-		return false, 0, err
+	for _, from := range append([]int64{id}, absorbed...) {
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM items WHERE theme_id = ?`, from)
+		if err != nil {
+			return false, 0, err
+		}
+		for rows.Next() {
+			var n string
+			if rows.Scan(&n) == nil {
+				old[n] = true
+			}
+		}
+		rows.Close()
 	}
-	for rows.Next() {
-		var n string
-		if rows.Scan(&n) == nil {
-			old[n] = true
+	for _, from := range absorbed {
+		if from == id {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE themes SET first_seen = min(first_seen, (SELECT first_seen FROM themes WHERE id = ?)) WHERE id = ?`, from, id); err != nil {
+			return false, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM themes WHERE id = ?`, from); err != nil {
+			return false, 0, err
 		}
 	}
-	rows.Close()
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE theme_id = ?`, id); err != nil {
 		return false, 0, err
@@ -287,6 +319,18 @@ func nonNilLinks(v []Link) []Link {
 		return []Link{}
 	}
 	return v
+}
+
+// SetTitle renames a theme.
+func (s *Store) SetTitle(ctx context.Context, id int64, title string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE themes SET title = ? WHERE id = ?`, title, id)
+	return err
+}
+
+// DeleteTheme removes a theme and its items.
+func (s *Store) DeleteTheme(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM themes WHERE id = ?`, id)
+	return err
 }
 
 const themeCols = `t.id, t.watch_id, t.key, t.title, t.kind, t.announced, t.period, t.venue, t.summary,

@@ -57,7 +57,7 @@ not fetched again.
 
 1. **Discovery.** Each source yields announcements. Official news is kept when
    its title names goods (グッズ, POP UP, タイアップ, プライズ, ムビチケ …) and
-   is not about screenings or broadcasts; titles that do not settle it are
+   is not about screenings, broadcasts or discounts; titles that do not settle it are
    checked against the article body.
 2. **Partner pages.** An official tie-up notice usually only links to the
    partner's page, which carries the line-up. Up to two outbound links per
@@ -68,18 +68,25 @@ not fetched again.
    缶バッジ, タペストリー …) as a product when a price, spec line or picture is
    next to it. Whether pictures sit above or below their product name is
    decided per page.
-4. **Merging.** The official notice, the partner's press release and news
-   write-ups of one campaign become one theme when their titles share a
-   distinctive word — a partner or place name in katakana, kanji or Latin
-   letters (GiGO, 出前館, 新宿) — and they were published within three weeks
-   of each other. Groups form around the highest-ranked source (official site,
-   then PR TIMES, then news), and each announcement is compared with a group's
-   primary only, so a character name shared by two write-ups cannot chain
-   separate campaigns together. Items come from the page listing the most
-   products; a missing price, variant count or picture is filled from the same
-   product on another page of the theme.
-   Announcements past their refresh window stay in the grouping as stubs, so a
-   late write-up joins the existing theme instead of creating a second one.
+4. **Merging.** Announcements of one campaign become one theme, however many
+   sources carry it (`internal/scrape/merge.go`). Two are taken to be about the
+   same event when they name the same lottery, announce the same kind of event
+   for the same opening day, list the same goods, or show the same new artwork
+   ("月と太陽ver."); this joins any two, even an October notice and the line-up
+   in December. Otherwise the official notice, a press release and news
+   write-ups are joined when their titles share a distinctive word — a partner
+   or place name in katakana, kanji or Latin letters (GiGO, 出前館, 新宿) — and
+   they were published within three weeks of each other. That weaker match goes
+   through a group's main announcement only (official site, then PR TIMES, then
+   news), so a character name shared by two write-ups cannot chain separate
+   campaigns together. Goods sold at a pop-up shop and offered again online a
+   month later stay a theme of their own.
+   Items come from the page listing the most products; a missing price, variant
+   count or picture is filled from the same product on another page of the
+   theme.
+   Stored themes take part in the grouping as stubs, so a late write-up joins
+   the existing theme, and themes found to be one campaign are merged: sources
+   and pictures add up and the longest line-up stays.
 5. **Images** are downloaded once and kept under `data/img/`; announcement
    pages are taken down after a campaign, the archive is not.
 6. **Translation.** Item names are rendered in Chinese with a collector

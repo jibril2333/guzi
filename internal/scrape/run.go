@@ -2,8 +2,6 @@ package scrape
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -114,27 +112,57 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			}
 			cands = append(cands, cs...)
 		}
-		for _, group := range cluster(cands, w.Keywords) {
+		if err := r.completeTitles(ctx, e, w, cands); err != nil {
+			return st, err
+		}
+		if cands, err = r.withStored(ctx, w, cands); err != nil {
+			return st, err
+		}
+		groups := cluster(cands, w.Keywords)
+		groupOf := map[string]int{}
+		for i, group := range groups {
+			for _, c := range group {
+				groupOf[c.Key] = i
+			}
+		}
+		for i, group := range groups {
 			if ctx.Err() != nil {
 				return st, ctx.Err()
 			}
-			live := group[:0:0]
+			var live []Candidate
+			var held []*store.Theme
 			for _, c := range group {
 				if !c.Stub {
 					live = append(live, c)
 				}
+				if c.Stored != nil {
+					held = append(held, c.Stored)
+				}
 			}
-			if len(live) == 0 {
+			if len(live) == 0 && len(held) < 2 {
 				continue // nothing re-read: the stored theme stays as it is
 			}
-			if len(live) < len(group) {
-				if err := r.attach(ctx, w, group, live); err != nil {
-					e.log("attach %s: %v", group[0].Key, err)
+			var t *store.Theme
+			var items []store.Item
+			if len(held) > 0 && len(live) < len(group) {
+				t, items = r.combine(ctx, w, group, live, held, func(u string) bool {
+					g, ok := groupOf[u]
+					return ok && g != i
+				})
+			} else {
+				t, items = r.build(ctx, w, live)
+				if len(held) > 0 {
+					t.Key = held[0].Key
 				}
-				continue
 			}
-			t, items := r.build(ctx, w, group)
-			isNew, added, err := r.Store.SaveTheme(ctx, t, items)
+			var absorbed []int64
+			for _, h := range held {
+				if h.Key != t.Key {
+					absorbed = append(absorbed, h.ID)
+					e.log("merged %q into %q", h.Title, t.Title)
+				}
+			}
+			isNew, added, err := r.Store.SaveTheme(ctx, t, items, absorbed...)
 			if err != nil {
 				e.log("save %s: %v", t.Key, err)
 				continue
@@ -238,6 +266,7 @@ var (
 
 var stopTokens = map[string]bool{
 	"POP": true, "UP": true, "SHOP": true, "STORE": true, "CAFE": true, "THE": true, "AND": true,
+	"IN": true, "OF": true, "ON": true, "AT": true, "BY": true, "FOR": true, "WITH": true, "TO": true, "FROM": true,
 	"VER": true, "NEW": true, "POPUP": true, "POPUPSHOP": true, "POPUPSTORE": true, "TYPE-MOON": true, "UFOTABLE": true, "ANIPLEX": true, "VOL": true,
 	"キャンペーン": true, "コラボ": true, "コラボレーション": true, "タイアップ": true, "アニメーション": true,
 	"グッズ": true, "ショップ": true, "ストア": true, "ポップアップ": true, "プライズ": true, "フェア": true,
@@ -254,6 +283,7 @@ var stopTokens = map[string]bool{
 	"順次": true, "発表": true, "受付": true, "開始": true, "予定": true, "対象": true, "購入": true,
 	"先行": true, "一般": true, "上映": true, "描": true, "特典": true, "第": true, "弾": true,
 	"大": true, "景品": true, "抽選": true, "応募": true, "配布": true, "注文": true, "回数": true,
+	"アイテム": true, "多数": true, "受注": true, "中": true, "後": true, "通販": true, "先着": true,
 	"応": true, "当": true, "公開記念": true, "公開直前": true, "大人気": true, "人気": true,
 }
 
@@ -264,10 +294,12 @@ func tokens(title string, keywords []string) map[string]bool {
 	for _, k := range keywords {
 		title = strings.ReplaceAll(title, k, " ")
 	}
+	// Parts of the work's title tell nothing apart: 巨人 in 進撃の巨人.
+	work := strings.ToUpper(strings.Join(keywords, "\n"))
 	out := map[string]bool{}
 	add := func(s string) {
 		s = strings.ToUpper(strings.TrimSpace(s))
-		if s != "" && !stopTokens[s] {
+		if s != "" && !plainWord(s) && !strings.Contains(work, s) {
 			out[s] = true
 		}
 	}
@@ -315,6 +347,20 @@ func tokens(title string, keywords []string) map[string]bool {
 	return out
 }
 
+// plainWord reports whether a word is made up of words every announcement
+// uses: 開催決定 is 開催 and 決定.
+func plainWord(s string) bool {
+	if stopTokens[s] {
+		return true
+	}
+	for i := range s {
+		if i > 0 && stopTokens[s[:i]] && plainWord(s[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
 func isDigits(s string) bool {
 	for _, r := range s {
 		if r < '0' || r > '9' {
@@ -333,86 +379,6 @@ func daysApart(a, b string) float64 {
 	return math.Abs(ta.Sub(tb).Hours() / 24)
 }
 
-// cluster groups announcements of one campaign published by different
-// sources: the official tie-up notice, the partner's press release and news
-// write-ups share a partner or place name and land within a few weeks of
-// each other.
-//
-// Each announcement is compared with the primary of every group, never with
-// other members, so one shared word (a character name in two write-ups)
-// cannot chain unrelated campaigns together. Words in two or more official
-// titles are the work's own vocabulary and do not count.
-func cluster(cands []Candidate, keywords []string) [][]Candidate {
-	toks := make([]map[string]bool, len(cands))
-	official := map[string]int{}
-	for i, c := range cands {
-		toks[i] = tokens(c.Title, keywords)
-		if c.Label == "官网" {
-			for t := range toks[i] {
-				official[t]++
-			}
-		}
-	}
-
-	order := make([]int, len(cands))
-	for i := range order {
-		order[i] = i
-	}
-	// Primary sources first, so groups form around them.
-	for i := 1; i < len(order); i++ {
-		for j := i; j > 0 && cands[order[j]].Rank < cands[order[j-1]].Rank; j-- {
-			order[j], order[j-1] = order[j-1], order[j]
-		}
-	}
-
-	type group struct {
-		members []int
-		labels  map[string]bool
-	}
-	var groups []*group
-	for _, i := range order {
-		c := cands[i]
-		var best *group
-		bestScore := 0
-		if c.Kind != "official" {
-			for _, g := range groups {
-				p := g.members[0]
-				if g.labels[c.Label] || cands[p].Kind == "official" || daysApart(c.Date, cands[p].Date) > 21 {
-					continue
-				}
-				score := 0
-				if sharesLink(c, cands[p]) {
-					score += 2
-				}
-				for t := range toks[i] {
-					if toks[p][t] && official[t] < 2 {
-						score++
-					}
-				}
-				if score > bestScore {
-					best, bestScore = g, score
-				}
-			}
-		}
-		if best == nil {
-			groups = append(groups, &group{members: []int{i}, labels: map[string]bool{c.Label: true}})
-			continue
-		}
-		best.members = append(best.members, i)
-		best.labels[c.Label] = true
-	}
-
-	out := make([][]Candidate, 0, len(groups))
-	for _, g := range groups {
-		var cs []Candidate
-		for _, i := range g.members {
-			cs = append(cs, cands[i])
-		}
-		out = append(out, cs)
-	}
-	return out
-}
-
 func sharesLink(a, b Candidate) bool {
 	urls := map[string]bool{}
 	for _, p := range a.Pages {
@@ -424,52 +390,6 @@ func sharesLink(a, b Candidate) bool {
 		}
 	}
 	return false
-}
-
-// attach adds announcements found again to the stored theme of the stub
-// they merged with. The stored line-up is replaced only by a longer one.
-func (r *Runner) attach(ctx context.Context, w store.Watch, group, live []Candidate) error {
-	var keys []string
-	for _, c := range group {
-		keys = append(keys, c.Key)
-	}
-	nt, nitems := r.build(ctx, w, live)
-	id, _, err := r.Store.FindTheme(ctx, w.ID, keys)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, _, err := r.Store.SaveTheme(ctx, nt, nitems)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	t, err := r.Store.GetTheme(ctx, id)
-	if err != nil {
-		return err
-	}
-	items := t.Items
-	t.Items = nil
-	have := map[string]bool{}
-	for _, l := range t.Sources {
-		have[l.URL] = true
-	}
-	for _, l := range nt.Sources {
-		if !have[l.URL] {
-			have[l.URL] = true
-			t.Sources = append(t.Sources, l)
-		}
-	}
-	if len(nitems) > len(items) {
-		items = nitems
-	}
-	if t.Cover == "" {
-		t.Cover = nt.Cover
-	}
-	_, added, err := r.Store.SaveTheme(ctx, t, items)
-	if err == nil && added > 0 {
-		log.Printf("[%s] updated %q: %d items (+%d)", w.ID, t.Title, len(items), added)
-		r.announce(ctx, w, t, len(items), false, added)
-	}
-	return err
 }
 
 // enrich fills an item's missing price, variant count, specs and picture
@@ -545,25 +465,28 @@ func hostLabel(u string) string {
 	return strings.TrimPrefix(pu.Hostname(), "www.")
 }
 
+// galleryMax caps the pictures kept for a theme besides those of its items.
+const galleryMax = 30
+
 // build turns a group of announcements into a theme with local images and
 // translated item names.
 func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*store.Theme, []store.Item) {
 	primary := group[0]
 	t := &store.Theme{WatchID: w.ID, Key: primary.Key, Title: primary.Title, Announced: primary.Date}
 
-	// Keep the key a theme already has: it may have been first seen through
-	// what is now a secondary source.
-	var keys []string
-	for _, c := range group {
-		keys = append(keys, c.Key)
-	}
-	if _, key, err := r.Store.FindTheme(ctx, w.ID, keys); err == nil {
-		t.Key = key
-	}
-
+	// Items come from the single page listing the most of them; merging lists
+	// from different pages would duplicate products spelled two ways. A news
+	// site's own product box does not count towards the length.
+	var best *Page
+	bestLen := -1
 	var pages []Page
 	ownSite := map[string]bool{} // pages of the work's own site
 	for _, c := range group {
+		for i := range c.Pages {
+			if n := len(c.Pages[i].Items) - c.box; len(c.Pages[i].Items) > 0 && n > bestLen {
+				best, bestLen = &c.Pages[i], n
+			}
+		}
 		t.Sources = append(t.Sources, store.Link{Label: c.Label, URL: c.Key})
 		for i, p := range c.Pages {
 			pages = append(pages, p)
@@ -574,23 +497,12 @@ func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*
 				t.Sources = append(t.Sources, store.Link{Label: hostLabel(p.URL), URL: p.URL})
 			}
 		}
-		if t.Announced == "" || (c.Date != "" && c.Date < t.Announced) {
-			t.Announced = c.Date
-		}
+		t.Announced = earlier(t.Announced, c.Date)
 	}
 
-	// Items come from the single page listing the most of them; merging
-	// lists from different pages would duplicate products spelled two ways.
-	var best *Page
-	for i := range pages {
-		if len(pages[i].Items) > 0 && (best == nil || len(pages[i].Items) > len(best.Items)) {
-			best = &pages[i]
-		}
-	}
+	var periods []string
 	for _, p := range pages {
-		if t.Period == "" {
-			t.Period = p.Period
-		}
+		periods = append(periods, p.Period)
 		if t.Venue == "" {
 			t.Venue = p.Venue
 		}
@@ -598,6 +510,7 @@ func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*
 			t.Summary = p.Summary
 		}
 	}
+	t.Period = pickPeriod(openingDay(group), periods...)
 	t.Kind = primary.Kind
 	if t.Kind == "" {
 		t.Kind = classify(primary.Title, t.Summary)
@@ -656,7 +569,7 @@ func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*
 	seen := map[string]bool{t.Cover: true}
 	for _, p := range pages {
 		for _, u := range p.Images {
-			if used[u] || len(t.Gallery) >= 30 || u == coverURL || !usableImg(u) {
+			if used[u] || len(t.Gallery) >= galleryMax || u == coverURL || !usableImg(u) {
 				continue
 			}
 			if f := r.Img.Local(ctx, u, p.URL); f != "" && !seen[f] {

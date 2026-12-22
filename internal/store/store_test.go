@@ -49,7 +49,7 @@ func TestMigrateThemeKey(t *testing.T) {
 	if err != nil || !isNew {
 		t.Fatalf("same key under a second watch: new=%v err=%v", isNew, err)
 	}
-	if _, _, err := s.FindTheme(ctx, "mahoyo", []string{"https://example.com/kuji"}); err != nil {
-		t.Errorf("first watch lost its theme: %v", err)
+	if ts, err := s.WatchThemes(ctx, "mahoyo"); err != nil || len(ts) != 1 {
+		t.Errorf("first watch lost its theme: %v, err %v", ts, err)
 	}
 }

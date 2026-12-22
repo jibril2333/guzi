@@ -24,15 +24,24 @@ type Candidate struct {
 	Date  string // YYYY-MM-DD
 	Kind  string // set when the source alone decides it
 	Pages []Page // the announcement first, then partner pages it links to
-	// Stub marks an announcement past its refresh window: not re-read, but
-	// kept so a newly found copy of it merges into its existing theme.
-	Stub bool
+	// Stub marks an announcement that was not read in this run: past its
+	// refresh window, or no longer listed. It is kept so a newly found copy
+	// of it merges into its existing theme.
+	Stub   bool
+	Stored *store.Theme // the theme stored under this announcement's key
+	With   string       // key of the stored theme a stub belongs to
+
+	echo   bool // carries its theme's title: its own page is no longer listed
+	lineup int  // items listed, a news site's own product box left out
+	box    int  // items in that box
 }
 
 var (
 	goodsTitleRe = regexp.MustCompile(`(?i)グッズ|物販|タイアップ|コラボ|POP ?UP|ポップアップ|(^|[^サ])プライズ|くじ|フェア|ショップ|SHOP|ストア|STORE|カフェ|CAFE|バンドル|ムビチケ|前売券|特典|ノベルティ|発売|販売|展開|商品|受注|予約|キャンペーン|Soundtrack|サウンドトラック|Blu-ray|DVD|フィギュア|ぬいぐるみ`)
-	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|クーポン|最大\d+[%％]|\d+[%％]\s?(OFF|オフ|引)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
-	goodsBodyRe  = regexp.MustCompile(`円|グッズ|商品|販売|発売|プライズ|ノベルティ|特典|景品`)
+	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス`)
+	// Discounts on what is already on sale.
+	saleRe      = regexp.MustCompile(`(?i)クーポン|最大\s?\d+\s?[%％]|\d+\s?[%％]\s?(OFF|オフ|引)`)
+	goodsBodyRe = regexp.MustCompile(`円|グッズ|商品|販売|発売|プライズ|ノベルティ|特典|景品`)
 	// Titles that announce goods on their own: a pop-up shop whose line-up
 	// is "to be announced" is still news worth tracking.
 	surelyGoodsRe = regexp.MustCompile(`(?i)POP ?UP|ポップアップ|グッズ|物販|(^|[^サ])プライズ|くじ|コラボカフェ|チャーム|アクリル|缶バッジ|ぬいぐるみ|フィギュア|タペストリー|付録|全員サービス`)
@@ -62,8 +71,16 @@ func isGoodsTitle(t string) bool {
 	if listingRe.MatchString(t) {
 		return false // a shop's product listing, not an announcement
 	}
-	return (goodsTitleRe.MatchString(t) || hasVocab(t)) && (!notGoodsRe.MatchString(t) || surelyGoodsRe.MatchString(t))
+	return (goodsTitleRe.MatchString(t) || hasVocab(t)) && (!(notGoodsRe.MatchString(t) || saleRe.MatchString(t)) || surelyGoodsRe.MatchString(t))
 }
+
+// isSale reports whether a headline is about a discount on what is already on
+// sale. New goods with an early-order discount are still new goods.
+func isSale(t string) bool {
+	return saleRe.MatchString(t) && !surelyGoodsRe.MatchString(t) && !releaseRe.MatchString(t)
+}
+
+var releaseRe = regexp.MustCompile(`発売|受注|予約|登場`)
 
 // Pages on these hosts are never followed as partner pages.
 var noFollowRe = regexp.MustCompile(`(?i)(^|\.)(x\.com|twitter\.com|youtube\.com|youtu\.be|instagram\.com|tiktok\.com|line\.me|facebook\.com|apps\.apple\.com|play\.google\.com|eigakan\.org|google\.com|zendesk\.com|lin\.ee|bit\.ly|lnk\.to|linkco\.re|spotify\.com|music\.apple\.com|amazon\.co\.jp|amzn\.to|supportform\.jp)$`)
@@ -471,7 +488,7 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 		if a == nil {
 			continue
 		}
-		u := resolve(final, attr(a, "href"))
+		u := canonicalURL(resolve(final, attr(a, "href")))
 		if u == "" || seen[u] {
 			continue
 		}
@@ -500,6 +517,11 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 		rdoc, rfinal, err := e.f.HTML(ctx, u)
 		if err != nil {
 			e.log("prtimes %s: %v", u, err)
+			continue
+		}
+		title = fullTitle(title, meta(rdoc, "og:title"))
+		if isSale(title) {
+			_ = e.s.SetPage(ctx, u, "skip")
 			continue
 		}
 		p := ExtractPage(rdoc, rfinal, e.pre)

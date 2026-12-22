@@ -29,7 +29,7 @@ var newsQueries = []string{"グッズ", "コラボ", "くじ", "プライズ", "
 
 // Hosts that only republish other outlets' articles or press releases, and
 // personal blogs. Republished copies would each become a candidate.
-var newsSkipRe = regexp.MustCompile(`(?i)(^|\.)(msn\.com|news\.livedoor\.com|livedoor\.blog|blog\.livedoor\.jp|news\.infoseek\.co\.jp|news\.goo\.ne\.jp|news\.yahoo\.co\.jp|excite\.co\.jp|mainichi\.jp|jiji\.com|asahi\.com|afpbb\.com|newscast\.jp|dellows\.jp|keizai\.biz|note\.com|hatenablog\.com|hatenablog\.jp|hatenadiary\.jp|hatenadiary\.com|ameblo\.jp|fc2\.com|prtimes\.jp|shopping\.yahoo\.co\.jp|auctions\.yahoo\.co\.jp|paypayfleamarket\.yahoo\.co\.jp|fril\.jp|buyee\.jp|2ndstreet\.jp|jmty\.jp|amazon\.co\.jp|rakuten\.co\.jp|mercari\.com|suruga-ya\.jp|kakaku\.com|x\.com|twitter\.com|youtube\.com|smartnews\.com|auone\.jp|dmenu\.jp|nifty\.com|biglobe\.ne\.jp|sankei\.com|nikkei\.com|47news\.jp)$`)
+var newsSkipRe = regexp.MustCompile(`(?i)(^|\.)(msn\.com|news\.livedoor\.com|livedoor\.blog|blog\.livedoor\.jp|news\.infoseek\.co\.jp|news\.goo\.ne\.jp|news\.yahoo\.co\.jp|excite\.co\.jp|mainichi\.jp|jiji\.com|asahi\.com|afpbb\.com|newscast\.jp|dellows\.jp|keizai\.biz|note\.com|hatenablog\.com|hatenablog\.jp|hatenadiary\.jp|hatenadiary\.com|ameblo\.jp|fc2\.com|prtimes\.(jp|com)|shopping\.yahoo\.co\.jp|auctions\.yahoo\.co\.jp|paypayfleamarket\.yahoo\.co\.jp|fril\.jp|buyee\.jp|2ndstreet\.jp|jmty\.jp|amazon\.co\.jp|rakuten\.co\.jp|mercari\.com|suruga-ya\.jp|kakaku\.com|x\.com|twitter\.com|youtube\.com|smartnews\.com|auone\.jp|dmenu\.jp|nifty\.com|biglobe\.ne\.jp|sankei\.com|nikkei\.com|47news\.jp)$`)
 
 // newsLimit caps article fetches per run so a busy week cannot turn one run
 // into hundreds of requests.
