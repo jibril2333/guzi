@@ -113,6 +113,9 @@ main {
   padding: 22px var(--side-r) calc(64px + env(safe-area-inset-bottom)) var(--side-l);
 }
 
+/* The front page fills the window with cards; a page of text does not. */
+main:has(> .phases) { max-width: none; }
+
 /* --- phase tabs, kind filter --- */
 .phases { display: flex; gap: 22px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .phases button {
