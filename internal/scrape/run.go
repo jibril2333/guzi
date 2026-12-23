@@ -259,8 +259,9 @@ func keepLineUp(items []store.Item, held []*store.Theme) []store.Item {
 	return items
 }
 
-// retouch brings the stored items of a watch in line with the current rules:
-// names that are not goods go, and Chinese names follow the glossary.
+// retouch brings the stored themes of a watch in line with the current rules:
+// those made from a shop's listing go, as do item names that are not goods,
+// and Chinese names follow the glossary.
 // Announcements past their refresh window are not read again, so corrections
 // reach them here.
 func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
@@ -271,6 +272,14 @@ func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
 	for _, t := range themes {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if listingRe.MatchString(t.Title) {
+			if err := r.Store.DeleteTheme(ctx, t.ID); err != nil {
+				return err
+			}
+			_ = r.Store.SetPage(ctx, t.Key, "skip")
+			e.log("removed %q: a shop's listing", t.Title)
+			continue
 		}
 		var items []store.Item
 		changed := false

@@ -84,6 +84,10 @@ func TestRetouch(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := st.GetTheme(ctx, th.ID)
+	used := &store.Theme{WatchID: "w", Key: "https://example.com/2", Title: "『中古即納』フィギュアの最安値・価格比較", Announced: "2026-01-01"}
+	if _, _, err := st.SaveTheme(ctx, used, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	r := &Runner{Store: st, F: NewFetcher(), Tr: translate.New(st)}
 	if err := r.Run(ctx); err != nil {
@@ -98,6 +102,9 @@ func TestRetouch(t *testing.T) {
 	}
 	if got.UpdatedAt != before.UpdatedAt || got.FirstSeen != before.FirstSeen {
 		t.Error("retouching changed the dates of the theme")
+	}
+	if _, err := st.GetTheme(ctx, used.ID); err == nil {
+		t.Error("a second-hand listing is still there")
 	}
 }
 
