@@ -238,6 +238,7 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
 .favorites .section { margin-top: 20px; }
 
 .empty { padding: 80px 0; text-align: center; color: var(--ink-3); }
+.retry { margin-top: -60px; text-align: center; }
 
 /* --- detail --- */
 .back {

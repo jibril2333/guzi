@@ -547,7 +547,7 @@ async function loadThemes() {
   state.themes = await getJSON('/api/themes');
 }
 
-(async function init() {
+async function init() {
   // Themes first seen after the previous visit get a dot for this session.
   const prev = +localGet('guzi.lastVisit') || 0;
   state.lastVisit = prev;
@@ -557,4 +557,9 @@ async function loadThemes() {
   setSync(st);
   if (st.running) polling = setTimeout(pollStatus, 2000);
   route();
-})();
+}
+
+init().catch(() => {
+  app.innerHTML = '<p class="empty">加载失败</p><p class="retry"><button class="btn" type="button">重新加载</button></p>';
+  $('.retry button').onclick = () => location.reload();
+});

@@ -233,19 +233,6 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filepath.Join(s.ImgDir, name))
 }
 
-func (s *Server) spa() http.Handler {
-	files := http.FileServer(http.FS(s.Web))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			if _, err := fs.Stat(s.Web, strings.TrimPrefix(r.URL.Path, "/")); err != nil {
-				r.URL.Path = "/"
-			}
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(w, r)
-	})
-}
-
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(v)
