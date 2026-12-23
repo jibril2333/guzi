@@ -95,8 +95,8 @@ $('#watches').addEventListener('click', e => {
   state.kind = '';
   localSet('guzi.watch', state.watch);
   renderWatches();
-  if (location.hash.startsWith('#/t/')) location.hash = '#/';
-  else renderList();
+  if (onList()) renderList();
+  else location.hash = '#/';
 });
 
 function setSync(st) {
@@ -118,7 +118,7 @@ async function pollStatus() {
   } else if (polling !== null) {
     polling = null;
     await loadThemes();
-    route();
+    if (location.hash !== '#/settings') route();
   }
 }
 
@@ -128,6 +128,8 @@ $('#refresh').addEventListener('click', async () => {
 });
 
 // --- list ---
+
+const onList = () => !/^#\/(t\/|settings)/.test(location.hash);
 
 function visibleThemes() {
   return state.themes.filter(t => !state.watch || t.watchId === state.watch);
@@ -288,6 +290,117 @@ async function renderTheme(id) {
 const backIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const extIcon = '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+// --- settings ---
+
+const HOURS = [1, 3, 6, 12, 24];
+
+async function sendJSON(method, url, body) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const v = r.status === 204 ? null : await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(v.error || `请求失败：${r.status}`);
+  return v;
+}
+
+async function renderSettings() {
+  document.title = '设置 · 谷子';
+  const s = await getJSON('/api/settings');
+  if (location.hash !== '#/settings') return;
+  const hours = HOURS.includes(s.intervalHours) ? HOURS : [...HOURS, s.intervalHours].sort((a, b) => a - b);
+  const field = (name, label, value, attrs = '') =>
+    `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value)}" autocomplete="off" autocapitalize="off" spellcheck="false" ${attrs}></label>`;
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <div class="settings">
+      <section class="panel">
+        <h2>抓取</h2>
+        <label class="field"><span>抓取间隔</span><select name="intervalHours">${hours.map(h =>
+          `<option value="${h}"${h === s.intervalHours ? ' selected' : ''}>${h} 小时</option>`).join('')}</select></label>
+        <p class="note" role="status"></p>
+      </section>
+      <form class="panel" id="ntfy" novalidate>
+        <h2>ntfy 通知</h2>
+        ${field('server', '服务器', s.ntfy.server, 'type="url" inputmode="url"')}
+        ${field('topic', '主题', s.ntfy.topic)}
+        ${field('token', '令牌', '', `type="password" placeholder="${s.ntfy.hasToken ? '已设置' : ''}"`)}
+        ${field('siteUrl', '跳转网址', s.ntfy.siteUrl, 'type="url" inputmode="url" placeholder="https://guzi.example.com"')}
+        <div class="actions">
+          <button class="btn primary" type="submit">保存</button>
+          <button class="btn" type="button" data-test>发送测试通知</button>
+          ${s.ntfy.hasToken ? '<button class="btn" type="button" data-clear>清除令牌</button>' : ''}
+        </div>
+        <p class="note" role="status"></p>
+      </form>
+      <section class="panel">
+        <h2>关注<span class="n"></span></h2>
+        <div class="switches">${s.watches.map(w => `<label class="switch"><span>${esc(watchName(w))}</span>
+          <input type="checkbox" role="switch" data-follow="${esc(w.id)}"${w.followed ? ' checked' : ''}></label>`).join('')}</div>
+        <p class="note" role="status"></p>
+      </section>
+    </div>`;
+
+  const count = () => {
+    $('.panel h2 .n', app).textContent = `${app.querySelectorAll('[data-follow]:checked').length} 个`;
+  };
+  count();
+  // Each panel tells what became of its own change.
+  const attempt = async (panel, done, fn) => {
+    const note = $('.note', panel);
+    note.className = 'note';
+    note.textContent = '';
+    try {
+      await fn();
+      note.textContent = done;
+      return true;
+    } catch (err) {
+      note.classList.add('bad');
+      note.textContent = err.message;
+      return false;
+    }
+  };
+  const ntfy = clear => {
+    const f = $('#ntfy').elements;
+    const v = { server: f.server.value, topic: f.topic.value, siteUrl: f.siteUrl.value };
+    if (clear) v.token = '';
+    else if (f.token.value) v.token = f.token.value;
+    return v;
+  };
+
+  app.onchange = async e => {
+    const el = e.target;
+    const panel = el.closest('.panel');
+    if (el.name === 'intervalHours') {
+      await attempt(panel, '已保存', () => sendJSON('PUT', '/api/settings', { intervalHours: +el.value }));
+    } else if (el.dataset.follow) {
+      const saved = await attempt(panel, '已保存', () => sendJSON('PUT', '/api/settings', { followed: { [el.dataset.follow]: el.checked } }));
+      if (!saved) { el.checked = !el.checked; return; }
+      count();
+      await Promise.all([loadWatches(), loadThemes()]);
+      if (el.checked && polling === null) polling = setTimeout(pollStatus, 500); // its refresh has begun
+    }
+  };
+  app.onsubmit = async e => {
+    e.preventDefault();
+    if (await attempt(e.target, '已保存', () => sendJSON('PUT', '/api/settings', { ntfy: ntfy() }))) await afterNtfy();
+  };
+  app.onclick = async e => {
+    const form = $('#ntfy');
+    if (e.target.closest('[data-test]')) {
+      e.target.disabled = true;
+      await attempt(form, '已发送', () => sendJSON('POST', '/api/settings/test', ntfy()));
+      e.target.disabled = false;
+    } else if (e.target.closest('[data-clear]')) {
+      if (await attempt(form, '已清除', () => sendJSON('PUT', '/api/settings', { ntfy: ntfy(true) }))) await afterNtfy();
+    }
+  };
+  // Shows the saved state, such as a token that is now set, and keeps the note.
+  const afterNtfy = async () => {
+    const note = $('#ntfy .note').textContent;
+    await renderSettings();
+    const el = $('#ntfy .note');
+    if (el) el.textContent = note;
+  };
+}
+
 // --- lightbox ---
 
 const lb = { el: $('#lightbox'), list: [], i: 0 };
@@ -330,10 +443,12 @@ document.addEventListener('keydown', e => {
 let listScroll = 0;
 function route() {
   closeLightbox();
-  app.onclick = null;
+  app.onclick = app.onchange = app.onsubmit = null;
   const m = location.hash.match(/^#\/t\/(\d+)/);
   if (m) {
     renderTheme(m[1]).then(() => window.scrollTo(0, 0));
+  } else if (location.hash === '#/settings') {
+    renderSettings().then(() => window.scrollTo(0, 0));
   } else {
     renderList();
     window.scrollTo(0, listScroll);
@@ -341,8 +456,14 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('scroll', () => {
-  if (!location.hash.startsWith('#/t/')) listScroll = window.scrollY;
+  if (onList()) listScroll = window.scrollY;
 }, { passive: true });
+
+async function loadWatches() {
+  state.watches = await getJSON('/api/watches');
+  if (state.watch && !state.watches.some(w => w.id === state.watch)) state.watch = '';
+  renderWatches();
+}
 
 async function loadThemes() {
   state.themes = await getJSON('/api/themes');
@@ -354,10 +475,7 @@ async function loadThemes() {
   state.lastVisit = prev;
   localSet('guzi.lastVisit', String(Math.floor(Date.now() / 1000)));
 
-  const [watches, , st] = await Promise.all([getJSON('/api/watches'), loadThemes(), getJSON('/api/status')]);
-  state.watches = watches;
-  if (state.watch && !watches.some(w => w.id === state.watch)) state.watch = '';
-  renderWatches();
+  const [, , st] = await Promise.all([loadWatches(), loadThemes(), getJSON('/api/status')]);
   setSync(st);
   if (st.running) polling = setTimeout(pollStatus, 2000);
   route();

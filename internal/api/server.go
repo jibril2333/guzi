@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rei/guzi/internal/period"
@@ -27,6 +28,10 @@ type Server struct {
 	Thumbs  *thumb.Maker
 	Web     fs.FS
 	Version string
+	// Changed, if set, is called after the settings were saved.
+	Changed func()
+
+	settingsMu sync.Mutex
 }
 
 func (s *Server) Handler() http.Handler {
@@ -37,6 +42,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/watches", s.watches)
 	mux.HandleFunc("GET /api/themes", s.themes)
 	mux.HandleFunc("GET /api/themes/{id}", s.theme)
+	mux.HandleFunc("GET /api/settings", s.settings)
+	mux.HandleFunc("PUT /api/settings", s.changeSettings)
+	mux.HandleFunc("POST /api/settings/test", s.testNotification)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.status(r.Context()))
 	})
@@ -66,13 +74,10 @@ func (s *Server) status(ctx context.Context) statusResp {
 }
 
 func (s *Server) watches(w http.ResponseWriter, r *http.Request) {
-	ws, err := s.Store.ListWatches(r.Context())
+	ws, err := s.Store.FollowedWatches(r.Context())
 	if err != nil {
 		httpError(w, err)
 		return
-	}
-	if ws == nil {
-		ws = []store.Watch{}
 	}
 	writeJSON(w, ws)
 }
@@ -83,8 +88,12 @@ func (s *Server) themes(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	paused := s.Store.Settings(r.Context()).PausedSet()
 	out := make([]card, 0, len(ts))
 	for _, t := range ts {
+		if paused[t.WatchID] {
+			continue
+		}
 		c := card{
 			ID: t.ID, WatchID: t.WatchID, Title: t.Title, Kind: t.Kind, Announced: t.Announced, Period: t.Period,
 			Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount,

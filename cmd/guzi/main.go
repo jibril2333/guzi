@@ -18,7 +18,6 @@ import (
 
 	"github.com/rei/guzi"
 	"github.com/rei/guzi/internal/api"
-	"github.com/rei/guzi/internal/notify"
 	"github.com/rei/guzi/internal/scrape"
 	"github.com/rei/guzi/internal/store"
 	"github.com/rei/guzi/internal/thumb"
@@ -40,10 +39,6 @@ func main() {
 
 	addr := env("GUZI_ADDR", "127.0.0.1:3020")
 	dataDir := env("GUZI_DATA", "data")
-	interval, err := time.ParseDuration(env("GUZI_SCRAPE_INTERVAL", "6h"))
-	if err != nil {
-		log.Fatalf("GUZI_SCRAPE_INTERVAL: %v", err)
-	}
 
 	imgDir := filepath.Join(dataDir, "img")
 	if err := os.MkdirAll(imgDir, 0o755); err != nil {
@@ -68,12 +63,10 @@ func main() {
 	imgFetcher := scrape.NewFetcher()
 	imgFetcher.Delay = 250 * time.Millisecond
 	runner := &scrape.Runner{
-		Store:     st,
-		F:         pageFetcher,
-		Img:       &scrape.Images{Dir: imgDir, Store: st, F: imgFetcher},
-		Tr:        translate.New(st),
-		Ntfy:      notify.New(os.Getenv("GUZI_NTFY_SERVER"), os.Getenv("GUZI_NTFY_TOPIC"), os.Getenv("GUZI_NTFY_TOKEN")),
-		PublicURL: os.Getenv("GUZI_PUBLIC_URL"),
+		Store: st,
+		F:     pageFetcher,
+		Img:   &scrape.Images{Dir: imgDir, Store: st, F: imgFetcher},
+		Tr:    translate.New(st),
 	}
 
 	if *once {
@@ -94,9 +87,15 @@ func main() {
 	if dir := os.Getenv("GUZI_WEB_DIR"); dir != "" {
 		web = os.DirFS(dir) // development: serve the SPA from disk
 	}
+	changed := make(chan struct{}, 1)
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: (&api.Server{Store: st, Runner: runner, ImgDir: imgDir, Thumbs: thumbs, Web: web, Version: version}).Handler(),
+		Addr: addr,
+		Handler: (&api.Server{Store: st, Runner: runner, ImgDir: imgDir, Thumbs: thumbs, Web: web, Version: version, Changed: func() {
+			select {
+			case changed <- struct{}{}:
+			default: // one is waiting already
+			}
+		}}).Handler(),
 	}
 	go func() {
 		<-ctx.Done()
@@ -109,7 +108,7 @@ func main() {
 		log.Fatalf("%v (is another guzi already running?)", err)
 	}
 	log.Printf("guzi %s listening on http://%s", version, addr)
-	go schedule(ctx, st, runner, interval)
+	go schedule(ctx, st, runner, changed)
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
@@ -136,18 +135,20 @@ func makeThumbs(ctx context.Context, st *store.Store, m *thumb.Maker) {
 	}
 }
 
-// schedule refreshes every interval, counted from the last run recorded in
-// the database so restarts do not reset the clock.
-func schedule(ctx context.Context, st *store.Store, r *scrape.Runner, interval time.Duration) {
+// schedule refreshes at the interval set on the settings page, counted from
+// the last run recorded in the database so restarts do not reset the clock.
+func schedule(ctx context.Context, st *store.Store, r *scrape.Runner, changed <-chan struct{}) {
 	for ctx.Err() == nil {
 		last, _ := strconv.ParseInt(st.Meta(ctx, "last_run"), 10, 64)
-		wait := time.Until(time.Unix(last, 0).Add(interval))
+		wait := time.Until(time.Unix(last, 0).Add(time.Duration(st.Settings(ctx).IntervalHours) * time.Hour))
 		if wait < 0 {
 			wait = 0
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-changed:
+			continue
 		case <-time.After(wait):
 		}
 		if err := r.Run(ctx); err != nil {

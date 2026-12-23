@@ -20,12 +20,10 @@ import (
 
 // Runner refreshes every watch.
 type Runner struct {
-	Store     *store.Store
-	F         *Fetcher
-	Img       *Images
-	Tr        *translate.Translator
-	Ntfy      *notify.Ntfy
-	PublicURL string
+	Store *store.Store
+	F     *Fetcher
+	Img   *Images
+	Tr    *translate.Translator
 	// Done, if set, is called after every finished refresh.
 	Done func(context.Context)
 
@@ -88,7 +86,7 @@ func (r *Runner) Run(ctx context.Context) error {
 
 func (r *Runner) run(ctx context.Context) (Status, error) {
 	st := Status{StartedAt: time.Now().Unix()}
-	watches, err := r.Store.ListWatches(ctx)
+	watches, err := r.Store.FollowedWatches(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -298,7 +296,9 @@ func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
 }
 
 func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n int, isNew bool, added int) {
-	if !r.Ntfy.Enabled() {
+	set := r.Store.Settings(ctx)
+	ntfy := notify.New(set.Ntfy.Server, set.Ntfy.Topic, set.Ntfy.Token)
+	if !ntfy.Enabled() {
 		return
 	}
 	// The first run of a watch would announce its whole history.
@@ -318,17 +318,17 @@ func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n 
 	if t.Period != "" {
 		body += "\n" + t.Period
 	}
-	if r.PublicURL != "" {
-		body += "\n" + strings.TrimRight(r.PublicURL, "/") + fmt.Sprintf("/#/t/%d", t.ID)
+	if set.SiteURL != "" {
+		body += "\n" + set.SiteURL + fmt.Sprintf("/#/t/%d", t.ID)
 	}
-	if err := r.Ntfy.Send(ctx, title, body, "package"); err != nil {
+	if err := ntfy.Send(ctx, title, body, "package"); err != nil {
 		log.Printf("ntfy: %v", err)
 	}
 }
 
 // markSeeded records that a watch's history is in, so later finds are news.
 func (r *Runner) markSeeded(ctx context.Context) {
-	ws, _ := r.Store.ListWatches(ctx)
+	ws, _ := r.Store.FollowedWatches(ctx)
 	for _, w := range ws {
 		if r.Store.Meta(ctx, "seeded:"+w.ID) == "" {
 			_ = r.Store.SetMeta(ctx, "seeded:"+w.ID, fmt.Sprint(time.Now().Unix()))

@@ -1,4 +1,4 @@
-# guzi
+# 谷子
 
 Tracks newly announced goods for followed works, games and characters, and
 lists them by announcement. Goods are published in batches around an
@@ -139,13 +139,20 @@ go run ./cmd/guzi -once      # refresh every watch, then exit
 |----------|---------|-|
 | `GUZI_ADDR` | `127.0.0.1:3020` | listen address |
 | `GUZI_DATA` | `data` | database and image directory |
-| `GUZI_SCRAPE_INTERVAL` | `6h` | counted from the last run recorded in the database |
-| `GUZI_NTFY_SERVER` / `GUZI_NTFY_TOPIC` / `GUZI_NTFY_TOKEN` | — | push new themes and added items via ntfy |
-| `GUZI_PUBLIC_URL` | — | base URL used for links in notifications |
 | `GUZI_WEB_DIR` | — | development: serve the SPA from this directory instead of the embedded copy |
 
-The first run of a watch records its history without notifying; later runs
-notify new themes and themes whose line-up grew.
+Everything else is set on the settings page and stored in the database:
+
+- the time between two refreshes, 6 hours by default, counted from the last run;
+- [ntfy](https://ntfy.sh) notifications: server, topic, access token, and the
+  address links in notifications lead to. None are sent without a topic. The
+  token is not sent back to the browser;
+- which watches are followed. One that is switched off is neither refreshed nor
+  shown; its themes are kept.
+
+The first run of a watch records its history without notifying, as does the
+first one after it was switched off. Later runs notify new themes and themes
+whose line-up grew.
 
 ## Docker
 

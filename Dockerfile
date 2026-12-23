@@ -32,5 +32,11 @@ ENV GUZI_ADDR=0.0.0.0:3020 \
 # Mount point for the database and images. World-writable so the container also
 # starts under an arbitrary --user without a mount.
 RUN mkdir -p /data && chmod 1777 /data
+# The card on a Homepage dashboard. The address of the site is not known here;
+# homepage.href belongs to the container. Raise v when the icon changes:
+# browsers keep the picture of an address for a week.
+LABEL homepage.group="本地服务" \
+      homepage.name="谷子" \
+      homepage.icon="https://cdn.jsdelivr.net/gh/jibril2333/guzi@main/web/icon.svg?v=2"
 EXPOSE 3020
 ENTRYPOINT ["guzi"]
