@@ -38,13 +38,18 @@ type Watch struct {
 	NameZh   string   `json:"nameZh"`
 	Keywords []string `json:"keywords"`
 	Sources  []Source `json:"sources"`
-	// Character is set when a character is followed instead of a whole work:
-	// of the work's announcements, only those that mention them count.
-	Character *Character `json:"character,omitempty"`
+	// Characters are those of the work to tell apart: the front page can show
+	// only the announcements that name one of them.
+	Characters []Character `json:"characters"`
+	// CharactersOnly leaves out announcements that name none of them, for a
+	// work followed for its characters alone.
+	CharactersOnly bool `json:"charactersOnly"`
 }
 
 type Character struct {
-	Names []string `json:"names"`
+	ID     string   `json:"id"` // unique within the work
+	NameZh string   `json:"nameZh"`
+	Names  []string `json:"names"` // spellings in Japanese text
 	// Voice is the voice actor. A mention beside it is a cast list.
 	Voice string `json:"voice"`
 }
@@ -80,6 +85,8 @@ type Theme struct {
 	Sources   []Link   `json:"sources"`
 	FirstSeen int64    `json:"firstSeen"`
 	UpdatedAt int64    `json:"updatedAt"`
+	// Characters holds the IDs of the watch's characters it names.
+	Characters []string `json:"characters"`
 
 	ItemCount int      `json:"itemCount"`
 	Thumbs    []string `json:"thumbs,omitempty"`
@@ -106,9 +113,9 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	if err := addWatchCharacter(ctx, db); err != nil {
+	if err := migrateCharacters(ctx, db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("watch character: %w", err)
+		return nil, fmt.Errorf("characters: %w", err)
 	}
 	// PR TIMES moved from prtimes.jp to prtimes.com. A theme stored under both
 	// addresses is left for the next refresh to merge.
@@ -170,15 +177,38 @@ func migrateThemeKey(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// addWatchCharacter adds the character column to a watches table made before
-// there were characters to follow.
-func addWatchCharacter(ctx context.Context, db *sql.DB) error {
-	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('watches') WHERE name = 'character'`).Scan(&n); err != nil || n > 0 {
-		return err
+// migrateCharacters brings the tables up to several characters per watch.
+func migrateCharacters(ctx context.Context, db *sql.DB) error {
+	has := func(table, column string) (bool, error) {
+		var n int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n)
+		return n > 0, err
 	}
-	_, err := db.ExecContext(ctx, `ALTER TABLE watches ADD COLUMN character TEXT NOT NULL DEFAULT 'null'`)
-	return err
+	var qs []string
+	// At first a watch had one character at most, and pages that did not name
+	// it were skipped for every watch. All skipped pages are judged once more.
+	if old, err := has("watches", "character"); err != nil {
+		return err
+	} else if old {
+		qs = append(qs, `ALTER TABLE watches DROP COLUMN character`, `DELETE FROM pages WHERE status = 'skip'`)
+	}
+	if ok, err := has("watches", "characters"); err != nil {
+		return err
+	} else if !ok {
+		qs = append(qs, `ALTER TABLE watches ADD COLUMN characters TEXT NOT NULL DEFAULT '[]'`,
+			`ALTER TABLE watches ADD COLUMN characters_only INTEGER NOT NULL DEFAULT 0`)
+	}
+	if ok, err := has("themes", "characters"); err != nil {
+		return err
+	} else if !ok {
+		qs = append(qs, `ALTER TABLE themes ADD COLUMN characters TEXT NOT NULL DEFAULT '[]'`)
+	}
+	for _, q := range qs {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
@@ -192,16 +222,20 @@ func mustJSON(v any) string {
 
 // UpsertWatch inserts or refreshes a watch definition.
 func (s *Store) UpsertWatch(ctx context.Context, w Watch) error {
+	if w.Characters == nil {
+		w.Characters = []Character{}
+	}
 	_, err := s.DB.ExecContext(ctx, `
-INSERT INTO watches (id, name, name_zh, keywords, sources, character, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO watches (id, name, name_zh, keywords, sources, characters, characters_only, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET name=excluded.name, name_zh=excluded.name_zh,
-  keywords=excluded.keywords, sources=excluded.sources, character=excluded.character`,
-		w.ID, w.Name, w.NameZh, mustJSON(w.Keywords), mustJSON(w.Sources), mustJSON(w.Character), time.Now().Unix())
+  keywords=excluded.keywords, sources=excluded.sources, characters=excluded.characters,
+  characters_only=excluded.characters_only`,
+		w.ID, w.Name, w.NameZh, mustJSON(w.Keywords), mustJSON(w.Sources), mustJSON(w.Characters), w.CharactersOnly, time.Now().Unix())
 	return err
 }
 
 func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources, character FROM watches ORDER BY rowid`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources, characters, characters_only FROM watches ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +244,12 @@ func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
 	for rows.Next() {
 		var w Watch
 		var kw, src, char string
-		if err := rows.Scan(&w.ID, &w.Name, &w.NameZh, &kw, &src, &char); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.NameZh, &kw, &src, &char, &w.CharactersOnly); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(kw), &w.Keywords)
 		_ = json.Unmarshal([]byte(src), &w.Sources)
-		_ = json.Unmarshal([]byte(char), &w.Character)
+		_ = json.Unmarshal([]byte(char), &w.Characters)
 		out = append(out, w)
 	}
 	return out, rows.Err()
@@ -268,10 +302,10 @@ func (s *Store) SaveTheme(ctx context.Context, t *Theme, items []Item, absorbed 
 	case errors.Is(err, sql.ErrNoRows):
 		isNew = true
 		res, err := tx.ExecContext(ctx, `
-INSERT INTO themes (watch_id, key, title, kind, announced, period, venue, summary, cover, gallery, sources, first_seen, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO themes (watch_id, key, title, kind, announced, period, venue, summary, cover, gallery, sources, characters, first_seen, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			t.WatchID, t.Key, t.Title, t.Kind, t.Announced, t.Period, t.Venue, t.Summary, t.Cover,
-			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), now, now)
+			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), mustJSON(nonNil(t.Characters)), now, now)
 		if err != nil {
 			return false, 0, err
 		}
@@ -280,10 +314,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		return false, 0, err
 	default:
 		if _, err := tx.ExecContext(ctx, `
-UPDATE themes SET title=?, kind=?, announced=?, period=?, venue=?, summary=?, cover=?, gallery=?, sources=?, updated_at=?
+UPDATE themes SET title=?, kind=?, announced=?, period=?, venue=?, summary=?, cover=?, gallery=?, sources=?, characters=?, updated_at=?
 WHERE id=?`,
 			t.Title, t.Kind, t.Announced, t.Period, t.Venue, t.Summary, t.Cover,
-			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), now, id); err != nil {
+			mustJSON(nonNil(t.Gallery)), mustJSON(nonNilLinks(t.Sources)), mustJSON(nonNil(t.Characters)), now, id); err != nil {
 			return false, 0, err
 		}
 	}
@@ -372,6 +406,12 @@ func nonNilLinks(v []Link) []Link {
 	return v
 }
 
+// SetCharacters records which characters a theme names.
+func (s *Store) SetCharacters(ctx context.Context, id int64, characters []string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE themes SET characters = ? WHERE id = ?`, mustJSON(nonNil(characters)), id)
+	return err
+}
+
 // SetTitle renames a theme.
 func (s *Store) SetTitle(ctx context.Context, id int64, title string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE themes SET title = ? WHERE id = ?`, title, id)
@@ -379,17 +419,18 @@ func (s *Store) SetTitle(ctx context.Context, id int64, title string) error {
 }
 
 const themeCols = `t.id, t.watch_id, t.key, t.title, t.kind, t.announced, t.period, t.venue, t.summary,
-  t.cover, t.gallery, t.sources, t.first_seen, t.updated_at`
+  t.cover, t.gallery, t.sources, t.characters, t.first_seen, t.updated_at`
 
 func scanTheme(sc interface{ Scan(...any) error }, t *Theme, extra ...any) error {
-	var gallery, sources string
+	var gallery, sources, characters string
 	dest := []any{&t.ID, &t.WatchID, &t.Key, &t.Title, &t.Kind, &t.Announced, &t.Period, &t.Venue,
-		&t.Summary, &t.Cover, &gallery, &sources, &t.FirstSeen, &t.UpdatedAt}
+		&t.Summary, &t.Cover, &gallery, &sources, &characters, &t.FirstSeen, &t.UpdatedAt}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}
 	_ = json.Unmarshal([]byte(gallery), &t.Gallery)
 	_ = json.Unmarshal([]byte(sources), &t.Sources)
+	_ = json.Unmarshal([]byte(characters), &t.Characters)
 	return nil
 }
 

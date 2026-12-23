@@ -99,7 +99,8 @@ type env struct {
 	s      *store.Store
 	f      *Fetcher
 	pre    *regexp.Regexp
-	reread bool // the rules changed: read pages past their window too
+	reread bool   // the rules changed: read pages past their window too
+	only   string // ID of a watch that wants its characters alone
 	log    func(format string, a ...any)
 }
 
@@ -112,6 +113,11 @@ const (
 
 // pageState decides what to do with an article page this run.
 func (e *env) pageState(ctx context.Context, u, date string) int {
+	if e.only != "" && !e.reread {
+		if _, _, ok := e.s.PageStatus(ctx, unnamedKey(e.only, u)); ok {
+			return pageSkip
+		}
+	}
 	status, _, ok := e.s.PageStatus(ctx, u)
 	if !ok {
 		return pageFetch

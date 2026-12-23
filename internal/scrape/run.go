@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,13 +93,16 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 	}
 	for _, w := range watches {
 		rules := "rules:" + w.ID
-		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), reread: r.Store.Meta(ctx, rules) != rulesVersion, log: func(f string, a ...any) {
+		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), reread: r.Store.Meta(ctx, rules) != rulesOf(w), log: func(f string, a ...any) {
 			log.Printf("[%s] "+f, append([]any{w.ID}, a...)...)
 		}}
-		if w.Character != nil {
+		if w.CharactersOnly {
+			e.only = w.ID
 			// A headline may name the character without the work. Item names
 			// keep the character: they say which product is meant.
-			w.Keywords = append(w.Keywords, w.Character.Names...)
+			for _, c := range w.Characters {
+				w.Keywords = append(w.Keywords, c.Names...)
+			}
 		}
 		if err := r.retouch(ctx, e, w); err != nil {
 			return st, err
@@ -124,7 +128,7 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			}
 			cands = append(cands, cs...)
 		}
-		cands = e.mentioning(ctx, w.Character, cands)
+		cands = e.naming(ctx, w, cands)
 		if e.reread {
 			cs, err := r.readStored(ctx, e, w, cands)
 			if err != nil {
@@ -185,6 +189,7 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			if e.reread {
 				items = keepLineUp(items, held)
 			}
+			t.Characters = charactersIn(w, t, items, group, held)
 			isNew, added, err := r.Store.SaveTheme(ctx, t, items, absorbed...)
 			if err != nil {
 				e.log("save %s: %v", t.Key, err)
@@ -201,7 +206,7 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			r.announce(ctx, w, t, len(items), isNew, added)
 		}
 		if ctx.Err() == nil && e.reread {
-			_ = r.Store.SetMeta(ctx, rules, rulesVersion)
+			_ = r.Store.SetMeta(ctx, rules, rulesOf(w))
 		}
 	}
 	return st, nil
@@ -261,7 +266,7 @@ func keepLineUp(items []store.Item, held []*store.Theme) []store.Item {
 
 // retouch brings the stored themes of a watch in line with the current rules:
 // those made from a shop's listing go, as do item names that are not goods,
-// and Chinese names follow the glossary.
+// Chinese names follow the glossary, and characters are looked for.
 // Announcements past their refresh window are not read again, so corrections
 // reach them here.
 func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
@@ -296,6 +301,17 @@ func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
 				it.NameZh, changed = zh, true
 			}
 			items = append(items, it)
+		}
+		cast := []string{}
+		for _, who := range w.Characters {
+			if slices.Contains(t.Characters, who.ID) || mentionsStored(&t, t.Items, who) {
+				cast = append(cast, who.ID)
+			}
+		}
+		if !slices.Equal(cast, t.Characters) {
+			if err := r.Store.SetCharacters(ctx, t.ID, cast); err != nil {
+				return err
+			}
 		}
 		if !changed {
 			continue

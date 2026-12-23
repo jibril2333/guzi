@@ -30,6 +30,7 @@ const state = {
   watches: [],
   themes: [],
   watch: localGet('guzi.watch') || '',
+  character: '', // of the watch chosen
   kind: '',
   phase: 'current',
   lastVisit: 0,
@@ -67,6 +68,8 @@ function phaseTag(p) {
   return `<span class="phase ${PHASES.closing[1](p) ? 'closing' : p.key}">${p.text}</span>`;
 }
 const watchName = w => w ? (w.nameZh || w.name) : '';
+// A work followed for one character is that character.
+const soleCharacter = w => w && w.charactersOnly && w.characters.length === 1;
 
 async function getJSON(url, opts) {
   const r = await fetch(url, opts);
@@ -92,6 +95,7 @@ $('#watches').addEventListener('click', e => {
   const b = e.target.closest('[data-watch]');
   if (!b) return;
   state.watch = b.dataset.watch;
+  state.character = '';
   state.kind = '';
   localSet('guzi.watch', state.watch);
   renderWatches();
@@ -140,7 +144,19 @@ const pageLinks = $('.topbar .pages').outerHTML;
 function renderList() {
   document.title = '谷子';
   const now = today();
-  const inWatch = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
+  const watch = state.watches.find(w => w.id === state.watch);
+  const cast = watch && !soleCharacter(watch) ? watch.characters : [];
+  if (!cast.some(c => c.id === state.character)) state.character = '';
+  const names = c => x => !c || x.t.characters.includes(c);
+  const ofWork = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
+  const inWatch = ofWork.filter(names(state.character));
+  const chips = (row, data, on, list) => `<div class="filters ${row}">${list.map(([k, label, n]) =>
+    `<button class="chip" type="button" data-${data}="${esc(k)}" aria-pressed="${on === k}">${esc(label)}<span class="n">${n}</span></button>`
+  ).join('')}</div>`;
+  const inPhaseOfWork = ofWork.filter(x => PHASES[state.phase][1](x.p));
+  const characters = cast.length
+    ? chips('cast', 'character', state.character, [{ id: '', nameZh: '全部' }, ...cast].map(c => [c.id, c.nameZh, inPhaseOfWork.filter(names(c.id)).length]))
+    : '';
   const tabs = `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
     `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
   ).join('')}${pageLinks}</div>`;
@@ -153,21 +169,18 @@ function renderList() {
   if (state.kind && !counts[state.kind]) state.kind = '';
   const shown = state.kind ? all.filter(t => t.kind === state.kind) : all;
 
-  const filters = tabs + (kinds.length > 1
-    ? `<div class="filters">${[['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])].map(([k, label, n]) =>
-        `<button class="chip" type="button" data-kind="${k}" aria-pressed="${state.kind === k}">${label}<span class="n">${n}</span></button>`
-      ).join('')}</div>`
+  const filters = characters + tabs + (kinds.length > 1
+    ? chips('kinds', 'kind', state.kind, [['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])])
     : '');
 
-  const scrolled = $('.filters', app)?.scrollLeft || 0;
+  const scrolled = ['.cast', '.kinds'].map(row => [row, $(row, app)?.scrollLeft || 0]);
   if (!shown.length) {
     app.innerHTML = filters + '<p class="empty">暂无主题</p>';
     return;
   }
   const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
   app.innerHTML = filters + `<div class="grid">${shown.map(t => card(t, work(t))).join('')}</div>`;
-  const row = $('.filters', app);
-  if (row) row.scrollLeft = scrolled;
+  for (const [row, x] of scrolled) if ($(row, app)) $(row, app).scrollLeft = x;
 }
 
 // card shows a theme; work is the name of its work, where it says more than
@@ -280,9 +293,10 @@ function openItem(e, items) {
 }
 
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-kind], [data-phase]');
+  const b = e.target.closest('[data-kind], [data-phase], [data-character]');
   if (!b) return;
   if (b.dataset.phase) state.phase = b.dataset.phase;
+  else if (b.dataset.character !== undefined) state.character = b.dataset.character;
   else state.kind = b.dataset.kind;
   renderList();
 });
@@ -303,7 +317,8 @@ async function renderTheme(id) {
   document.title = t.title + ' · 谷子';
   const watch = t.watch;
   const facts = [
-    [watch && watch.character ? '角色' : '作品', esc(watchName(watch))],
+    [soleCharacter(watch) ? '角色' : '作品', esc(watchName(watch))],
+    ['角色', soleCharacter(watch) ? '' : (watch?.characters || []).filter(c => t.characters.includes(c.id)).map(c => esc(c.nameZh)).join('、')],
     ['公布', t.announced ? fmtDate(t.announced) : ''],
     ['期间', lines(t.period)],
     ['地点', lines(t.venue)],

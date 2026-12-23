@@ -141,6 +141,8 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
 .filters::-webkit-scrollbar { display: none; }
 @media (hover: none), (max-width: 760px) { .filters { flex-wrap: nowrap; overflow-x: auto; } }
 
+.cast { margin-bottom: 10px; }
+
 /* --- theme grid --- */
 .grid {
   display: grid; gap: 20px;

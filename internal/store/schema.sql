@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS watches (
   keywords   TEXT NOT NULL DEFAULT '[]', -- JSON array of strings
   sources    TEXT NOT NULL DEFAULT '[]', -- JSON array of {type, url, keyword}
   created_at INTEGER NOT NULL,
-  character  TEXT NOT NULL DEFAULT 'null' -- JSON {names, voice}, or null for a whole work
+  characters TEXT NOT NULL DEFAULT '[]', -- JSON array of {id, nameZh, names, voice}
+  characters_only INTEGER NOT NULL DEFAULT 0 -- 1: only what names one of them
 );
 
 -- A theme is one announcement: a collab, a pop-up shop, a prize line-up, the
@@ -27,7 +28,8 @@ CREATE TABLE IF NOT EXISTS themes (
   gallery    TEXT NOT NULL DEFAULT '[]', -- JSON array of local image file names
   sources    TEXT NOT NULL DEFAULT '[]', -- JSON array of {label, url}
   first_seen INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  characters TEXT NOT NULL DEFAULT '[]'  -- JSON array of the IDs of characters it names
 );
 CREATE INDEX IF NOT EXISTS idx_themes_watch ON themes(watch_id);
 -- One announcement may concern several watches (a crossover lottery), so a
@@ -74,7 +76,9 @@ CREATE TABLE IF NOT EXISTS translations (
   via TEXT NOT NULL
 );
 
--- Article pages already judged. 'skip' pages are not fetched again.
+-- Article pages already judged. 'skip' pages are not fetched again. A page is
+-- 'unnamed' for one watch only, whose ID then stands before the URL: it names
+-- none of the characters followed.
 CREATE TABLE IF NOT EXISTS pages (
   url        TEXT PRIMARY KEY,
   status     TEXT NOT NULL,

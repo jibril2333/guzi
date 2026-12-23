@@ -253,7 +253,8 @@ var defaultWatches = []store.Watch{
 		NameZh:   "灰原哀",
 		Keywords: []string{"名探偵コナン", "コナン"},
 		// Headlines mostly name the work alone.
-		Character: &store.Character{Names: []string{"灰原", "哀ちゃん"}, Voice: "林原めぐみ"},
+		Characters:     []store.Character{{ID: "haibara", NameZh: "灰原哀", Names: []string{"灰原", "哀ちゃん"}, Voice: "林原めぐみ"}},
+		CharactersOnly: true,
 		Sources: []store.Source{
 			{Type: "prtimes", Keyword: "名探偵コナン,名探偵コナン グッズ,灰原哀,名探偵コナン 灰原哀 グッズ"},
 			{Type: "news", Keyword: "名探偵コナン,灰原哀", URL: "https://collabo-cafe.com/events/category/detective-conan/,https://collabo-cafe.com/events/category/detective-conan/page/2/,https://collabo-cafe.com/events/category/detective-conan/page/3/"},

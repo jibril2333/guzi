@@ -53,17 +53,24 @@ Some official sites (`frieren-anime.jp`, `jujutsukaisen.jp`, `mushokutensei.jp`)
 only answer browsers that pass a bot check. They are not read; their watches
 rely on `prtimes` and `news`.
 
-A watch can follow a single character of a work. `Character` holds the spellings
-of the name and the voice actor; the keywords and sources are those of the work.
-Headlines mostly name the work alone, so each announcement is read, and kept only
-if its headline, article or line-up names the character. A name in a cast list,
-beside the voice actor, does not count. Pages without the name are read again for
-14 days, in case the line-up is added later:
+A watch can tell the characters of its work apart. `Characters` holds, for each,
+the spellings of the name and the voice actor; choosing the work on the front page
+then offers a row of its characters. Headlines mostly name the work alone, so a
+theme belongs to a character if its headline, article or line-up names them. A name
+in a cast list, beside the voice actor, does not count, nor does one inside a longer
+word (レム in ハーレム). Goods that show a character only in the picture cannot be
+told. Adding a character has the watch read its older pages once more.
 
 ```go
-Keywords:  []string{"名探偵コナン", "コナン"},
-Character: &store.Character{Names: []string{"灰原", "哀ちゃん"}, Voice: "林原めぐみ"},
+Characters: []store.Character{
+	{ID: "aoko", NameZh: "苍崎青子", Names: []string{"青子"}, Voice: "戸松遥"},
+	{ID: "alice", NameZh: "久远寺有珠", Names: []string{"有珠"}, Voice: "花澤香菜"},
+},
 ```
+
+With `CharactersOnly` the rest of the work is left out: only announcements that name
+one of the characters are kept. Pages without a name are read again for 14 days, in
+case the line-up is added later. Taking the flag away brings the whole work in.
 
 One announcement can belong to several watches — a crossover lottery shows
 under both works — because a theme's key is unique per watch.
