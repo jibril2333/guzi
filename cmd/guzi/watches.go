@@ -14,6 +14,9 @@ var defaultWatches = []store.Watch{
 			{Type: "prtimes", Keyword: "魔法使いの夜"},
 			{Type: "news", Keyword: "魔法使いの夜"},
 		},
+		Characters: []store.Character{
+			{ID: "alice", NameZh: "久远寺有珠", Names: []string{"有珠", "久遠寺"}, Voice: "花澤香菜"},
+		},
 	},
 	{
 		ID:     "eva",
@@ -155,6 +158,9 @@ var defaultWatches = []store.Watch{
 		Sources: []store.Source{
 			{Type: "prtimes", Keyword: "STEINS;GATE"},
 			{Type: "news", Keyword: "STEINS;GATE,シュタインズ・ゲート"},
+		},
+		Characters: []store.Character{
+			{ID: "kurisu", NameZh: "牧濑红莉栖", Names: []string{"紅莉栖", "牧瀬", "クリスティーナ", "Kurisu", "KURISU"}, Voice: "今井麻美"},
 		},
 	},
 	{
