@@ -122,6 +122,15 @@ main {
 .phases button:hover { color: var(--ink); }
 .phases button[aria-pressed="true"] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
 .phases .n { margin-left: 5px; font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+/* With a mouse the top bar is all taken by the watches, so the way to the
+   settings is at the end of the tabs. On a phone the tabs fill their row and
+   it is in the top bar. */
+.phases .to-settings { align-self: center; margin-left: auto; }
+.topbar .to-settings { display: none; }
+@media (hover: none), (max-width: 760px) {
+  .phases .to-settings { display: none; }
+  .topbar .to-settings { display: inline-grid; }
+}
 .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; scrollbar-width: none; }
 .filters::-webkit-scrollbar { display: none; }
 @media (hover: none), (max-width: 760px) { .filters { flex-wrap: nowrap; overflow-x: auto; } }
@@ -306,7 +315,7 @@ main {
 }
 .switch input:checked { background: #3f9d6b; }
 .switch input:checked::after { transform: translateX(16px); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* --- lightbox --- */
 .lightbox {

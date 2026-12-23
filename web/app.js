@@ -135,13 +135,15 @@ function visibleThemes() {
   return state.themes.filter(t => !state.watch || t.watchId === state.watch);
 }
 
+const settingsLink = $('.topbar .to-settings').outerHTML;
+
 function renderList() {
   document.title = '谷子';
   const now = today();
   const inWatch = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
   const tabs = `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
     `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
-  ).join('')}</div>`;
+  ).join('')}${settingsLink}</div>`;
   const inPhase = inWatch.filter(x => PHASES[state.phase][1](x.p));
   if (state.phase === 'closing') inPhase.sort((a, b) => a.p.left - b.p.left);
   const all = inPhase.map(x => x.t);
