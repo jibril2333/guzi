@@ -97,6 +97,11 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 		e := &env{s: r.Store, f: r.F, pre: workPrefix(w.Keywords), reread: r.Store.Meta(ctx, rules) != rulesVersion, log: func(f string, a ...any) {
 			log.Printf("[%s] "+f, append([]any{w.ID}, a...)...)
 		}}
+		if w.Character != nil {
+			// A headline may name the character without the work. Item names
+			// keep the character: they say which product is meant.
+			w.Keywords = append(w.Keywords, w.Character.Names...)
+		}
 		if err := r.retouch(ctx, e, w); err != nil {
 			return st, err
 		}
@@ -121,6 +126,7 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			}
 			cands = append(cands, cs...)
 		}
+		cands = e.mentioning(ctx, w.Character, cands)
 		if e.reread {
 			cs, err := r.readStored(ctx, e, w, cands)
 			if err != nil {
@@ -629,14 +635,18 @@ func (r *Runner) build(ctx context.Context, w store.Watch, group []Candidate) (*
 		t.Kind = classify(primary.Title, t.Summary)
 	}
 
-	if best == nil && len(pages) > 0 {
-		if name := headlineProduct(primary.Title, w.Keywords); name != "" {
+	if len(pages) > 0 && len(pages[0].Items) == 0 {
+		// The headline names a product that no page lists.
+		if name := headlineProduct(primary.Title, w.Keywords); name != "" && (best == nil || !lists(best.Items, name)) {
 			p := pages[0]
 			it := RawItem{Name: name, Price: p.Price}
 			if u := firstUsable(p.Images); u != "" {
 				it.Images = []string{u}
 			}
-			p.Items = []RawItem{it}
+			if best != nil {
+				p = *best
+			}
+			p.Items = append([]RawItem{it}, p.Items...)
 			best = &p
 		}
 	}

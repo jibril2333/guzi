@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS watches (
   name_zh    TEXT NOT NULL DEFAULT '',
   keywords   TEXT NOT NULL DEFAULT '[]', -- JSON array of strings
   sources    TEXT NOT NULL DEFAULT '[]', -- JSON array of {type, url, keyword}
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  character  TEXT NOT NULL DEFAULT 'null' -- JSON {names, voice}, or null for a whole work
 );
 
 -- A theme is one announcement: a collab, a pop-up shop, a prize line-up, the

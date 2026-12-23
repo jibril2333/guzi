@@ -38,7 +38,7 @@ type Candidate struct {
 
 var (
 	goodsTitleRe = regexp.MustCompile(`(?i)グッズ|物販|タイアップ|コラボ|POP ?UP|ポップアップ|(^|[^サ])プライズ|くじ|フェア|ショップ|SHOP|ストア|STORE|カフェ|CAFE|バンドル|ムビチケ|前売券|特典|ノベルティ|発売|販売|展開|商品|受注|予約|キャンペーン|Soundtrack|サウンドトラック|Blu-ray|DVD|フィギュア|ぬいぐるみ`)
-	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス|事前登録|サービス開始|でイベント[『「]|デジタルファッション`)
+	notGoodsRe   = regexp.MustCompile(`上映|舞台挨拶|放送|配信|ステージ|予告|キャスト|レポート|特番|番組|公開日|公開決定|バリアフリー|トークイベント|試写|小説|コミカライズ|連載|アプリ|スマホ版|スマートフォン版|コラボビジュアル|ビジュアルを?(公開|解禁)|特大号|\d月号|最終[0-9０-９]*巻|インタビュー|お詫び|訂正|誤表記|メンテナンス|事前登録|サービス開始|でイベント[『「]|デジタルファッション|DLC|DL予約|登壇|出展`)
 	// Discounts on what is already on sale.
 	saleRe      = regexp.MustCompile(`(?i)クーポン|最大\s?\d+\s?[%％]|\d+\s?[%％]\s?(OFF|オフ|引)`)
 	goodsBodyRe = regexp.MustCompile(`円|グッズ|商品|販売|発売|プライズ|ノベルティ|特典|景品`)
@@ -71,7 +71,7 @@ func isGoodsTitle(t string) bool {
 	if listingRe.MatchString(t) {
 		return false // a shop's product listing, not an announcement
 	}
-	return (goodsTitleRe.MatchString(t) || hasVocab(t)) && (!(notGoodsRe.MatchString(t) || saleRe.MatchString(t)) || surelyGoodsRe.MatchString(t))
+	return (goodsTitleRe.MatchString(t) || hasVocab(t) || figureRe.MatchString(t)) && (!(notGoodsRe.MatchString(t) || saleRe.MatchString(t)) || surelyGoodsRe.MatchString(t))
 }
 
 // isSale reports whether a headline is about a discount on what is already on
@@ -93,7 +93,7 @@ const refreshDays = 60
 // rulesVersion numbers the extraction rules. Raise it when a change corrects
 // what earlier versions read wrongly: each watch then reads its older pages
 // once more.
-const rulesVersion = "3"
+const rulesVersion = "4"
 
 type env struct {
 	s      *store.Store
@@ -163,7 +163,7 @@ func (e *env) partnerPages(ctx context.Context, from *url.URL, ls []string, limi
 // pageFromNode extracts an announcement whose content element is known.
 func pageFromNode(n *html.Node, base *url.URL, pre *regexp.Regexp) Page {
 	toks := Linearize(n, base)
-	p := Page{URL: base.String(), Items: ExtractItems(toks, pre), Summary: Summary(toks), Links: links(n, base)}
+	p := Page{URL: base.String(), Items: ExtractItems(toks, pre), Summary: Summary(toks), Links: links(n, base), Text: joined(toks)}
 	for _, t := range toks {
 		if t.Img != "" {
 			p.Images = appendUniq(p.Images, t.Img)
@@ -515,7 +515,10 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 				date = time.Now().Format("2006-01-02") // "40分前"
 			}
 		}
-		if !containsAny(title, w.Keywords) || !isGoodsTitle(title) || tooOld(date) {
+		// The list cuts headlines short. After a long work title nothing may
+		// be left to tell goods by, so the full headline decides.
+		cut := strings.HasSuffix(title, "…") && !isGoodsTitle(title)
+		if !containsAny(title, w.Keywords) || (!isGoodsTitle(title) && !cut) || tooOld(date) {
 			continue
 		}
 		switch e.pageState(ctx, u, date) {
@@ -538,7 +541,7 @@ func (e *env) prtimesSearch(ctx context.Context, w store.Watch, kw string, seen 
 		p := ExtractPage(rdoc, rfinal, e.pre)
 		p.URL = u
 		p.Title = title
-		if !isGoodsTitle(title) && len(p.Items) == 0 {
+		if !isGoodsTitle(title) && (cut || len(p.Items) == 0) {
 			// Only the full headline shows that it is not about goods.
 			_ = e.s.SetPage(ctx, u, "skip")
 			if err := e.dropEmptyTheme(ctx, w.ID, u); err != nil {

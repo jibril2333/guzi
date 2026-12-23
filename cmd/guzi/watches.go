@@ -232,4 +232,31 @@ var defaultWatches = []store.Watch{
 			{Type: "news", Keyword: "オーバーロード アニメ"},
 		},
 	},
+	{
+		ID:     "psg",
+		Name:   "パンティ＆ストッキングwithガーターベルト",
+		NameZh: "吊带袜天使",
+		// Bare パンスト is the everyday word for tights.
+		Keywords: []string{"New PANTY & STOCKING with GARTERBELT", "New PANTY ＆ STOCKING with GARTERBELT",
+			"PANTY & STOCKING", "PANTY ＆ STOCKING", "PANTY&STOCKING", "PANTY＆STOCKING",
+			"Panty & Stocking", "Panty ＆ Stocking", "Panty&Stocking", "Panty＆Stocking",
+			"パンティ&ストッキング", "パンティ＆ストッキング", "パンティ & ストッキング",
+			"Newパンスト", "NEWパンスト", "「パンスト」", "『パンスト』"},
+		Sources: []store.Source{
+			{Type: "prtimes", Keyword: "PANTY & STOCKING with GARTERBELT,パンティ＆ストッキング"},
+			{Type: "news", Keyword: "PANTY & STOCKING,Newパンスト", URL: "https://collabo-cafe.com/events/category/panty-and-stocking/,https://collabo-cafe.com/events/category/new-panty-stocking-with-garterbelt/"},
+		},
+	},
+	{
+		ID:       "haibara",
+		Name:     "灰原哀",
+		NameZh:   "灰原哀",
+		Keywords: []string{"名探偵コナン", "コナン"},
+		// Headlines mostly name the work alone.
+		Character: &store.Character{Names: []string{"灰原", "哀ちゃん"}, Voice: "林原めぐみ"},
+		Sources: []store.Source{
+			{Type: "prtimes", Keyword: "名探偵コナン,名探偵コナン グッズ,灰原哀,名探偵コナン 灰原哀 グッズ"},
+			{Type: "news", Keyword: "名探偵コナン,灰原哀", URL: "https://collabo-cafe.com/events/category/detective-conan/,https://collabo-cafe.com/events/category/detective-conan/page/2/,https://collabo-cafe.com/events/category/detective-conan/page/3/"},
+		},
+	},
 }

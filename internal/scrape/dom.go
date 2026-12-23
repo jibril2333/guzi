@@ -142,13 +142,16 @@ var skipTags = map[atom.Atom]bool{
 // Class or id fragments of page furniture: share bars, related-article
 // lists, rankings. Their images and headlines would otherwise read as goods.
 var (
-	furnitureRe = regexp.MustCompile(`(?i)(^|[-_ ])(related|relation|kanren|ranking|share|sns|breadcrumb|sidebar|side-?nav|recommend|osusume|popular|pickup|recent|latest|widget|more-?posts|other-?posts|by-category|global-?nav|gnav|banner-?area|pager|pagination|paging|tag-?list|author|comment|ads?|adsense|gpt|amazon|rakuten|affiliate|moshimo|sponsor(ed)?|extend-area|topics-5line|main-feature|feature-list|giga-list)s?($|[-_ ])`)
+	furnitureRe = regexp.MustCompile(`(?i)(^|[-_ ])(related|relation|adjacent|kanren|ranking|share|sns|breadcrumb|sidebar|side-?nav|recommend|osusume|popular|pickup|recent|latest|widget|more-?posts|other-?posts|by-category|global-?nav|gnav|banner-?area|pager|pagination|paging|tag-?list|author|comment|ads?|adsense|gpt|amazon|rakuten|affiliate|moshimo|sponsor(ed)?|extend-area|topics-5line|main-feature|feature-list|giga-list)s?($|[-_ ])`)
 	// A footer is furniture only as a block of its own ("footer",
 	// "l-footer"), not as a part of a content block ("p-goods__footer").
 	footerRe = regexp.MustCompile(`(?i)^(l-|site-|global-|common-|page-|g-)?footer([-_].*)?$`)
 )
 
 func isFurniture(n *html.Node) bool {
+	if n.DataAtom == atom.A && isTeaser(n) {
+		return true
+	}
 	if furnitureRe.MatchString(attr(n, "class")) || furnitureRe.MatchString(attr(n, "id")) {
 		return true
 	}
@@ -158,6 +161,12 @@ func isFurniture(n *html.Node) bool {
 		}
 	}
 	return false
+}
+
+// isTeaser reports whether a link is a card for another article: its picture,
+// headline and an excerpt.
+func isTeaser(a *html.Node) bool {
+	return find(a, func(n *html.Node) bool { return strings.Contains(strings.ToLower(attr(n, "class")), "excerpt") }) != nil
 }
 
 var junkImgRe = regexp.MustCompile(`(?i)(icon|logo|btn|button|arrow|spacer|blank|loading|sprite|ico_|/share/|emoji|avatar|\.svg($|\?))`)

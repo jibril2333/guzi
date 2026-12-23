@@ -22,7 +22,7 @@ in `defaultWatches` (`cmd/guzi/watches.go`) and upserted on every start.
 | Source type | Fields | Reads |
 |-------------|--------|-------|
 | `news`      | `keyword` (comma-separated for several searches), optional `url` | News sites by keyword, with no per-title setup: Bing News RSS queried with the keyword plus グッズ / コラボ / くじ / プライズ / POP UP / 発売, and the title's list pages on collabo-cafe.com. A list page is found from each collabo-cafe article Bing returns ("〇〇の記事一覧") and remembered, so a franchise split into several series there (Fate/Grand Order, Fate/strange Fake…) gets all of them; `url` (comma-separated) pins them instead. |
-| `prtimes`   | `keyword` (comma-separated) | PR TIMES keyword search. Only releases whose title contains one of the watch's keywords are read. |
+| `prtimes`   | `keyword` (comma-separated) | PR TIMES keyword search. Only releases whose title contains one of the watch's keywords are read. The search page cuts headlines short; one that shows no goods word before the cut is judged by the full headline. |
 | `site`      | `url` and/or `goods`, optional `title`, `kind` | Any official site: `url` is its news list; articles are the links under that list's path (three list pages deep), dated by the list or by the article URL; dated articles older than a year are skipped. `goods` is a goods or bonus page read with the generic extractor and kept as one theme named `title`, of kind `kind` (`official` by default, `novelty` for theatre bonuses). |
 | `aniplex`   | `url` | An Aniplex-built official site (`news/?article_id=`, `goods/?item_id=`): news articles, `goods/` by category with per-product prices, and `novelty/` (theatre bonuses). |
 
@@ -46,6 +46,18 @@ they are. An official site adds the announcements made only there:
 Some official sites (`frieren-anime.jp`, `jujutsukaisen.jp`, `mushokutensei.jp`)
 only answer browsers that pass a bot check. They are not read; their watches
 rely on `prtimes` and `news`.
+
+A watch can follow a single character of a work. `Character` holds the spellings
+of the name and the voice actor; the keywords and sources are those of the work.
+Headlines mostly name the work alone, so each announcement is read, and kept only
+if its headline, article or line-up names the character. A name in a cast list,
+beside the voice actor, does not count. Pages without the name are read again for
+14 days, in case the line-up is added later:
+
+```go
+Keywords:  []string{"名探偵コナン", "コナン"},
+Character: &store.Character{Names: []string{"灰原", "哀ちゃん"}, Voice: "林原めぐみ"},
+```
 
 One announcement can belong to several watches — a crossover lottery shows
 under both works — because a theme's key is unique per watch.

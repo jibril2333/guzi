@@ -215,7 +215,7 @@ async function renderTheme(id) {
   document.title = t.title + ' · 谷子';
   const watch = state.watches.find(w => w.id === t.watchId);
   const facts = [
-    ['作品', esc(watchName(watch))],
+    [watch && watch.character ? '角色' : '作品', esc(watchName(watch))],
     ['公布', t.announced ? fmtDate(t.announced) : ''],
     ['期间', lines(t.period)],
     ['地点', lines(t.venue)],

@@ -70,3 +70,32 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+// Two releases of one shop with goods of their own stay apart though they run
+// on the same days; two reports of one event do not.
+func TestClusterSameDays(t *testing.T) {
+	page := func(items ...string) []Page {
+		p := Page{Period: "2026年9月11日(金)～9月27日(日)"}
+		for _, n := range items {
+			p.Items = append(p.Items, RawItem{Name: n})
+		}
+		return []Page{p}
+	}
+	cands := []Candidate{
+		{Key: "pr", Label: "PR TIMES", Rank: 2, Date: "2026-09-04", Title: "『作品』×「HUB」コラボイベントを開催！", Pages: page("コースター", "アクリルスタンド", "クリアポスター")},
+		{Key: "cc", Label: "collabo-cafe.com", Rank: 3, Date: "2026-08-21", Title: "作品 × HUB バーレスクコラボ開催決定!", Pages: page("エコバッグ", "リボン巾着")},
+		{Key: "ring", Label: "PR TIMES", Rank: 2, Date: "2026-09-04", Title: "『作品』ソウルジェム ミニフィギュア 受注開始", Pages: page("ミニフィギュア A", "ミニフィギュア B", "ミニフィギュア C")},
+		{Key: "neck", Label: "PR TIMES", Rank: 2, Date: "2026-09-04", Title: "『作品』ソウルジェム ネックレス 受注開始", Pages: page("ネックレス A", "ネックレス B", "ネックレス C")},
+	}
+	got := map[string]string{}
+	for _, g := range cluster(cands, []string{"作品"}) {
+		for _, c := range g {
+			got[c.Key] = g[0].Key
+		}
+	}
+	for k, v := range map[string]string{"pr": "pr", "cc": "pr", "ring": "ring", "neck": "neck"} {
+		if got[k] != v {
+			t.Errorf("%s grouped under %s, want %s", k, got[k], v)
+		}
+	}
+}

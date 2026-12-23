@@ -12,6 +12,7 @@ import (
 
 	unorm "golang.org/x/text/unicode/norm"
 
+	days "github.com/rei/guzi/internal/period"
 	"github.com/rei/guzi/internal/store"
 )
 
@@ -47,6 +48,7 @@ type facts struct {
 	// cafeShop marks a headline that names both a café and a shop.
 	cafeShop bool
 	start    string   // YYYY-MM-DD the event opens or the goods go on sale
+	end      string   // YYYY-MM-DD it closes
 	lineup   []string // item names, a news site's own product box left out
 	names    []string // the same as written on the page
 	box      int      // items in that box
@@ -208,6 +210,9 @@ func factsOf(c Candidate, keywords []string) facts {
 	if f.start != "" && f.start < c.Date && daysApart(f.start, c.Date) > openedDays {
 		f.start = "" // the date of something else on the page
 	}
+	if first, last := days.Parse(period, c.Date); first != "" && first == f.start {
+		f.end = last
+	}
 	if f.kind == "" {
 		f.kind = classify(c.Title, summary)
 	}
@@ -347,6 +352,9 @@ func sameCampaign(a, b Candidate, fa, fb facts, common map[string]int) string {
 	same, shorter := shared(fa.lineup, fb.lineup)
 	if a.Label == b.Label && shorter >= 3 && same*3 < shorter {
 		return "" // a second release with goods of its own
+	}
+	if fa.start != "" && fa.start == fb.start && fa.end != "" && fa.end == fb.end && words > 0 && !elsewhere && apart <= sameEventDays {
+		return "days"
 	}
 	switch {
 	case fa.start != "" && fa.start == fb.start && (sameKind && !elsewhere || words >= 2) && apart <= sameEventDays:
@@ -490,6 +498,10 @@ func (r *Runner) withStored(ctx context.Context, w store.Watch, cands []Candidat
 	return cands, nil
 }
 
+// ownWords is the number of headlines a word may be in and still name one
+// campaign. Beyond it, it is the work's own: the subtitle of its new film.
+const ownWords = 8
+
 // cluster groups announcements of one campaign. The first of each group is
 // its main announcement: the official one if there is one, then the press
 // release, then news.
@@ -564,8 +576,8 @@ func cluster(cands []Candidate, keywords []string) [][]Candidate {
 	// one of its own rank, through the main announcement of each, so one
 	// shared word (a character name in two write-ups) cannot chain unrelated
 	// campaigns together. The best matches are made first, one announcement
-	// per publisher. Words in two or more official titles are the work's own
-	// vocabulary and do not count.
+	// per publisher. Words in two or more official titles, or in many
+	// headlines, are the work's own vocabulary and do not count.
 	score := func(i, p int) int {
 		c, m := cands[i], cands[p]
 		switch {
@@ -581,7 +593,7 @@ func cluster(cands []Candidate, keywords []string) [][]Candidate {
 			n += 2
 		}
 		for t := range fs[i].toks {
-			if hasWord(fs[p].toks, t) && official[t] < 2 {
+			if hasWord(fs[p].toks, t) && official[t] < 2 && common[t] <= ownWords {
 				n++
 			}
 		}

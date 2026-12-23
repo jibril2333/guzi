@@ -270,3 +270,57 @@ func TestMarkedPricedLines(t *testing.T) {
 		t.Errorf("items = %+v", p.Items)
 	}
 }
+
+// A bundle is named after a character, not after goods; what it holds follows
+// its price.
+func TestBundles(t *testing.T) {
+	p := page(t, `<html><body><article>
+<p>コナン&amp;灰原セット(メンズ)</p><p>3,300円(税込)</p><p>トレーナー/トートバッグ/アクリルキーホルダー</p>
+<p>新一セット(メンズ)</p><p>3,300円(税込)</p><p>トレーナー/トートバッグ/コインケース</p>
+<p>アクリルスタンド 全8種</p><p>880円(税込)</p><p>コンプリートセット</p><p>7,040円(税込)</p>
+</article></body></html>`)
+	want := []string{"コナン&灰原セット(メンズ)", "新一セット(メンズ)", "アクリルスタンド 全8種"}
+	if got := names(p.Items); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
+	if it := p.Items[0]; it.Price != "3,300円(税込)" || it.Spec != "セット内容：トレーナー/トートバッグ/アクリルキーホルダー" {
+		t.Errorf("bundle = %+v", it)
+	}
+	if p.Items[2].Price != "880円(税込)" {
+		t.Errorf("price = %q", p.Items[2].Price)
+	}
+}
+
+func TestCountHeadings(t *testing.T) {
+	p := page(t, `<html><body><article>
+<h3>全2種のサウンドキーホルダー!</h3><img src="/a.jpg"><p>価格：790円(税込)</p>
+<h3>博士の発明品をモチーフにしたラバーチャームが全10種!</h3><img src="/b.jpg"><p>価格：790円(税込)</p>
+<h3>◾️オーバル缶バッジ</h3><img src="/c.jpg"><p>価格：550円(税込)</p>
+<h3>① アクリルスタンド</h3><img src="/d.jpg"><p>価格：550円(税込)</p>
+</article></body></html>`)
+	want := []string{"サウンドキーホルダー", "博士の発明品をモチーフにしたラバーチャーム", "オーバル缶バッジ", "アクリルスタンド"}
+	if got := names(p.Items); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
+	if p.Items[0].Variants != "全2種" || p.Items[1].Variants != "全10種" {
+		t.Errorf("variants = %q, %q", p.Items[0].Variants, p.Items[1].Variants)
+	}
+}
+
+// "商品名／" labels, with the types of a product listing its characters.
+func TestSlashLabels(t *testing.T) {
+	p := page(t, `<html><body><article>
+<p>■商品名／『魔法使いの夜』なめらかマイクロファイバー毛布</p><p>価格／4,290円（税込）</p><p>タイプ／3タイプ（江戸川コナン、灰原哀、怪盗キッド）</p>
+<p>■商品名／『魔法使いの夜』アクリルカップ麺ストッパー</p><p>価 格 ：1,290円（税込）</p><p>サイズ／約6.7×8.5cm</p><p>■素 材：アクリル</p>
+</article></body></html>`)
+	want := []string{"なめらかマイクロファイバー毛布", "アクリルカップ麺ストッパー"}
+	if got := names(p.Items); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
+	if it := p.Items[0]; it.Price != "4,290円（税込）" || it.Spec != "タイプ：3タイプ（江戸川コナン、灰原哀、怪盗キッド）" {
+		t.Errorf("item = %+v", it)
+	}
+	if it := p.Items[1]; it.Price != "1,290円（税込）" || !strings.HasPrefix(it.Spec, "サイズ：約6.7×8.5cm") {
+		t.Errorf("item = %+v", it)
+	}
+}

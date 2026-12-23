@@ -33,6 +33,7 @@ type Page struct {
 	Venue   string
 	Summary string
 	Links   []string // outbound links in the content area
+	Text    string   // the whole article
 }
 
 // yen matches an amount: 1,100円, 2万4750円, 3万円.
@@ -43,10 +44,11 @@ const taxed = `(?:\s*[（(]税込[）)])?`
 var (
 	priceRe    = regexp.MustCompile(yen + `|` + yenSign)
 	variantsRe = regexp.MustCompile(`全\s*[0-9０-９]+\s*種(類)?`)
-	markerRe   = regexp.MustCompile(`^[■◆●◇□▼▽★☆◎◉▶▷►・✧]+\s*`)
-	nameTagRe  = regexp.MustCompile(`^[【\[［]?\s*(商品名|品名|アイテム名|グッズ名)\s*[】\]］]?\s*[：:]?\s*`)
-	fieldRe    = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(価格|販売価格|頒布価格|参考価格|税込|サイズ|素材|材質|仕様|種類|種別|登場時期|発売日|発売時期|発売予定|販売時期|販売元|発売元|製造元|JAN|商品番号|内容|セット内容|個数|数量|備考|予約|受注|お届け|発送|規格|形状|付属|配布期間|配布)`)
-	specRe     = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(サイズ|素材|材質|仕様|種類|登場時期|発売日|発売時期|発売予定|販売時期|内容|セット内容|規格|配布期間)\s*[】\]］>＞)）]?\s*[：:]?\s*(.*)$`)
+	markerRe   = regexp.MustCompile(`^[■◆●◇□▼▽★☆◎◉▶▷►・✧◾◽▪▫🔸🔹🔶🔷\x{FE0F}]+\s*`)
+	numberRe   = regexp.MustCompile(`^[①-⑳]\s+`)
+	nameTagRe  = regexp.MustCompile(`^[■◆●・]?\s*[【\[［]?\s*(商品名|品名|アイテム名|グッズ名)\s*[】\]］]?\s*[：:／/]?\s*`)
+	fieldRe    = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(価\s?格|販売価格|頒布価格|参考価格|税込|サイズ|素\s?材|材質|仕様|種類|種別|登場時期|発売日|発売時期|発売予定|販売時期|販売元|発売元|製造元|JAN|商品番号|内容|セット内容|個数|数量|備考|予約|受注|お届け|発送|規格|形状|付属|配布期間|配布)`)
+	specRe     = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(サイズ|素材|材質|仕様|種類|タイプ|登場時期|発売日|発売時期|発売予定|販売時期|内容|セット内容|規格|配布期間)\s*[】\]］>＞)）]?\s*[：:／]?\s*(.*)$`)
 	sentenceRe = regexp.MustCompile(`(。|ます|です|ください|ません|ました|でしょう|します|など|決定|開催|解禁|発表|について|こちら|につき|ごとに|毎に|プレゼント|いただ|ござい|ご購入|お買い上げ|ご利用|の場合|、.{12,}|より(開催|発売|配布|登場|順次|開始|提供)|(発売|開催|配布|登場)[!！]|\d{1,2}月\d{1,2}日)`)
 	stopRe     = regexp.MustCompile(`^(©|\(C\)|（C）)|著作権|お問い合わせ|問い合わせ|注意事項|購入制限|ご注意|関連記事|一覧に戻る`)
 	// Lines about paying, shipping or applying, which mention カード etc.
@@ -60,9 +62,17 @@ var (
 	// conditions, and headlines of other articles with their time of day.
 	notNameRe = regexp.MustCompile(`^[※＊]|^[^（(【]{0,10}サイズ\s*[：:]|(可能|不可|禁止)$|更新[）)]$|` +
 		`20\d\d\.\d{1,2}\.\d{1,2} (Mon|Tue|Wed|Thu|Fri|Sat|Sun)|発売開始[!！]|も対象[!！]|受付中$|` +
-		`が.{0,20}(登場|店頭販売|賞に)[!！]?$|(とは|手数料|よくある質問|ラインナップ[!！]?)$|(ゲット|必見|情報|参加|フィギュアに)[!！]$|チャンスも`)
+		`が.{0,20}(登場|店頭販売|賞に)[!！]?$|(とは|手数料|よくある質問|ラインナップ[!！]?)$|(ゲット|必見|情報|参加|フィギュアに)[!！]$|チャンスも|もっと\S*[!！]$|` +
+		`カレンダーに追加|を(見る|採用)$|^.{0,8}本体$|付属$|^公開日|は全\s*\d+\s*種[!！].*まで$`)
 	// "〇〇の詳細" heads the section about 〇〇, "〇〇が先行公開" its first look.
 	detailRe = regexp.MustCompile(`\s*(の詳細|が先行公開|［高画質で見る］)$`)
+	// Headings that wrap a product in a phrase: "全2種のサウンドキーホルダー!",
+	// "ラバーチャームが全10種!".
+	countHeadRe = regexp.MustCompile(`^全\s*\d+\s*種類?の(.+?)[!！]$|^(.+?)が全\s*\d+\s*種類?[!！]?$`)
+	// A bundle named after a character, with its price on the next line:
+	// "コナン&灰原セット(メンズ)".
+	bundleRe = regexp.MustCompile(`^[^。、/／：:]{2,30}セット(\([^)]*\)|（[^）]*）)?$`)
+	wholeRe  = regexp.MustCompile(`コンプ|フルセット|BOX|全\s*\d+\s*種`)
 	// A heading or marked line may state name and price together:
 	// "ミニブロマイドコレクション【BOX】6,050円 (税込)", "■D・D｜バッグ：5,900円".
 	headPriceRe = regexp.MustCompile(`^(.*?)[\s：:／/]*(?:価格)?[\s：:]*((?:各|単品)?\s*(?:` + yen + `|` + yenSign + `)` + taxed + `(?:\s*BOX価格[：:]?\s*` + yen + taxed + `)?)$`)
@@ -83,9 +93,14 @@ var goodsVocab = []string{
 	"フレグランス", "香水", "ブレスレット", "時計", "ハンドタオル", "フェイスタオル", "メモ", "ペーパー",
 	"CD", "Blu-ray", "DVD", "サウンドトラック", "Soundtrack", "画集", "設定資料", "ビジュアルブック",
 	"スマホ", "ショッパー", "クリップ", "ネームプレート", "キーケース", "前売券",
+	"イヤホン",
 }
 
+// figureRe matches figure brands named without the word フィギュア.
+var figureRe = regexp.MustCompile(`(?i)figma|ねんどろいど`)
+
 func hasVocab(s string) bool {
+	s = strings.ReplaceAll(s, "ニーソックス", "") // スキャンティ＆ニーソックス, of パンティ＆ストッキング
 	for _, v := range goodsVocab {
 		if strings.Contains(s, v) {
 			return true
@@ -144,7 +159,8 @@ func stripWork(name string, pre *regexp.Regexp) string {
 // evidence.
 func headerName(line string) (name string, strong, ok bool) {
 	if loc := nameTagRe.FindStringIndex(line); loc != nil {
-		return strings.TrimSpace(line[loc[1]:]), true, true
+		name = strings.TrimSpace(line[loc[1]:])
+		return name, true, !fieldRe.MatchString(name) // "商品名/価格/サイズ" heads a table
 	}
 	s := line
 	marked := false
@@ -152,7 +168,7 @@ func headerName(line string) (name string, strong, ok bool) {
 		s = strings.TrimSpace(s[loc[1]:])
 		marked = true
 	}
-	s = detailRe.ReplaceAllString(s, "")
+	s = numberRe.ReplaceAllString(detailRe.ReplaceAllString(s, ""), "")
 	n := utf8.RuneCountInString(s)
 	if n < 2 || n > 90 {
 		return "", false, false
@@ -164,7 +180,8 @@ func headerName(line string) (name string, strong, ok bool) {
 	if priceRe.MatchString(s) && !marked {
 		return "", false, false
 	}
-	if !hasVocab(s) {
+	// A brand name alone also stands in shop boxes that close an article.
+	if !hasVocab(s) && !(marked && figureRe.MatchString(s)) {
 		return "", false, false
 	}
 	return s, marked, true
@@ -184,9 +201,15 @@ func priceLine(s string) bool {
 		strings.Contains(s, "税別") || utf8.RuneCountInString(s) <= 30
 }
 
+// barePrice reports whether a line is a price and nothing else.
+func barePrice(s string) bool {
+	m := headPriceRe.FindStringSubmatch(s)
+	return m != nil && m[1] == ""
+}
+
 var priceNoiseRe = regexp.MustCompile(`送料|合計|以上お買い上げ|ポイント|一括投入|ごとに|毎に|につき`)
 
-var priceLabelRe = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(価格|販売価格|頒布価格|参考価格|金額)\s*[】\]］>＞)）]?\s*[：:]?\s*`)
+var priceLabelRe = regexp.MustCompile(`^[【\[［<＜(（■・]?\s*(価\s?格|販売価格|頒布価格|参考価格|金額)\s*[】\]］>＞)）]?\s*[：:／]?\s*`)
 
 var midLabelRe = regexp.MustCompile(`^[^：:︓]+価格\s*[：:]\s*`)
 
@@ -235,6 +258,8 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 		idx         int
 		name        string
 		line, price string // of a heading stating both
+		bundle      bool
+		contents    string // of a bundle
 	}
 	var heads []head
 	open := false // the last head is a priced heading whose section goes on
@@ -251,12 +276,27 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 				line, price = m[1], m[2]
 			}
 		}
+		if !hasVocab(line) && bundleRe.MatchString(line) && !wholeRe.MatchString(line) && i+1 < len(toks) && barePrice(toks[i+1].Text) {
+			heads = append(heads, head{idx: i, name: line, bundle: true})
+			open = false
+			continue
+		}
 		name, strong, ok := headerName(line)
 		if !ok {
 			continue
 		}
+		if n := len(heads); n > 0 && heads[n-1].bundle && strings.Count(line, "/") >= 2 {
+			heads[n-1].contents = line
+			continue
+		}
+		if m := countHeadRe.FindStringSubmatch(name); m != nil && hasVocab(m[1]+m[2]) {
+			line, name = name, m[1]+m[2]
+			heads = append(heads, head{idx: i, name: name, line: line})
+			open = false
+			continue
+		}
 		if price != "" && name != "" {
-			heads = append(heads, head{i, name, line, cleanPrice(price)})
+			heads = append(heads, head{idx: i, name: name, line: line, price: cleanPrice(price)})
 			open = true
 			continue
 		}
@@ -328,6 +368,9 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 			it.Variants = width.Fold.String(strings.ReplaceAll(m, " ", ""))
 		}
 		var specs []string
+		if h.contents != "" {
+			specs = append(specs, "セット内容："+h.contents)
+		}
 		stopped, others := false, false
 		for j := h.idx + 1; j < end; j++ {
 			t := toks[j]
@@ -680,12 +723,26 @@ func ExtractPage(doc *html.Node, base *url.URL, pre *regexp.Regexp) Page {
 	}
 	if sumRoot == root {
 		p.Summary = Summary(all)
+		p.Text = joined(toks)
 	} else {
-		p.Summary = Summary(Linearize(sumRoot, base))
+		article := Linearize(sumRoot, base)
+		p.Summary = Summary(article)
+		p.Text = joined(article)
 	}
 	if p.Summary == "" {
 		p.Summary = Summary(toks)
 	}
 	p.Links = links(root, base)
 	return p
+}
+
+// joined is the text of toks, one line each.
+func joined(toks []Token) string {
+	var lines []string
+	for _, t := range toks {
+		if t.Text != "" {
+			lines = append(lines, t.Text)
+		}
+	}
+	return strings.Join(lines, "\n")
 }

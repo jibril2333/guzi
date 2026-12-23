@@ -45,6 +45,16 @@ func TestMigrateThemeKey(t *testing.T) {
 	if err := s.UpsertWatch(ctx, Watch{ID: "fate", Name: "Fate"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.UpsertWatch(ctx, Watch{ID: "haibara", Name: "灰原哀", Character: &Character{Names: []string{"灰原"}, Voice: "林原めぐみ"}}); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := s.ListWatches(ctx)
+	if err != nil || len(ws) != 3 {
+		t.Fatalf("watches = %+v, err %v", ws, err)
+	}
+	if ws[0].Character != nil || ws[1].Character != nil || ws[2].Character == nil || ws[2].Character.Voice != "林原めぐみ" {
+		t.Errorf("characters = %+v, %+v, %+v", ws[0].Character, ws[1].Character, ws[2].Character)
+	}
 	isNew, _, err := s.SaveTheme(ctx, &Theme{WatchID: "fate", Key: "https://example.com/kuji", Title: "くじ"}, nil)
 	if err != nil || !isNew {
 		t.Fatalf("same key under a second watch: new=%v err=%v", isNew, err)

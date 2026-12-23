@@ -12,7 +12,7 @@ import (
 
 var (
 	quotedPriceRe = regexp.MustCompile(`「([^「」]{2,50})」\s*(` + yen + `(?:\s*[（(]税込[）)])?)(分)?`)
-	segPriceRe    = regexp.MustCompile(`^(.+?)[（(]((?:各|単品)?\s*` + yen + `(?:税込)?)[）)]`)
+	segPriceRe    = regexp.MustCompile(`^(.+?)[（(]((?:各|単品)?\s*(?:税込)?\s*` + yen + `(?:税込)?)[）)]`)
 	// What leads into a list ("各賞の商品として、", "グッズは、") and out of it.
 	listLeadRe = regexp.MustCompile(`^.*(として|は|には|では|[：:])`)
 	listTailRe = regexp.MustCompile(`(など|をはじめ|といった|の全|[をがに]).*$`)
@@ -143,4 +143,19 @@ func leadRe(keywords []string) *regexp.Regexp {
 		alts[i] = regexp.QuoteMeta(k)
 	}
 	return regexp.MustCompile(`^(劇場アニメーション|劇場版|劇場アニメ|TVアニメ|アニメ|映画|ゲーム)?\s*(` + strings.Join(alts, "|") + `)[!！]?\s*(〈[^〉]*〉)?\s*`)
+}
+
+// lists reports whether any of the items is of the kind of goods that name is.
+func lists(items []RawItem, name string) bool {
+	for _, v := range goodsVocab {
+		if !strings.Contains(name, v) {
+			continue
+		}
+		for _, it := range items {
+			if strings.Contains(it.Name, v) {
+				return true
+			}
+		}
+	}
+	return false
 }

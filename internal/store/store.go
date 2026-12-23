@@ -38,6 +38,15 @@ type Watch struct {
 	NameZh   string   `json:"nameZh"`
 	Keywords []string `json:"keywords"`
 	Sources  []Source `json:"sources"`
+	// Character is set when a character is followed instead of a whole work:
+	// of the work's announcements, only those that mention them count.
+	Character *Character `json:"character,omitempty"`
+}
+
+type Character struct {
+	Names []string `json:"names"`
+	// Voice is the voice actor. A mention beside it is a cast list.
+	Voice string `json:"voice"`
 }
 
 // Link is a source page shown on a theme.
@@ -96,6 +105,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	if err := addWatchCharacter(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("watch character: %w", err)
 	}
 	// PR TIMES moved from prtimes.jp to prtimes.com. A theme stored under both
 	// addresses is left for the next refresh to merge.
@@ -157,6 +170,17 @@ func migrateThemeKey(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// addWatchCharacter adds the character column to a watches table made before
+// there were characters to follow.
+func addWatchCharacter(ctx context.Context, db *sql.DB) error {
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('watches') WHERE name = 'character'`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `ALTER TABLE watches ADD COLUMN character TEXT NOT NULL DEFAULT 'null'`)
+	return err
+}
+
 func (s *Store) Close() error { return s.DB.Close() }
 
 func mustJSON(v any) string {
@@ -169,15 +193,15 @@ func mustJSON(v any) string {
 // UpsertWatch inserts or refreshes a watch definition.
 func (s *Store) UpsertWatch(ctx context.Context, w Watch) error {
 	_, err := s.DB.ExecContext(ctx, `
-INSERT INTO watches (id, name, name_zh, keywords, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO watches (id, name, name_zh, keywords, sources, character, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET name=excluded.name, name_zh=excluded.name_zh,
-  keywords=excluded.keywords, sources=excluded.sources`,
-		w.ID, w.Name, w.NameZh, mustJSON(w.Keywords), mustJSON(w.Sources), time.Now().Unix())
+  keywords=excluded.keywords, sources=excluded.sources, character=excluded.character`,
+		w.ID, w.Name, w.NameZh, mustJSON(w.Keywords), mustJSON(w.Sources), mustJSON(w.Character), time.Now().Unix())
 	return err
 }
 
 func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources FROM watches ORDER BY rowid`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, name_zh, keywords, sources, character FROM watches ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -185,12 +209,13 @@ func (s *Store) ListWatches(ctx context.Context) ([]Watch, error) {
 	var out []Watch
 	for rows.Next() {
 		var w Watch
-		var kw, src string
-		if err := rows.Scan(&w.ID, &w.Name, &w.NameZh, &kw, &src); err != nil {
+		var kw, src, char string
+		if err := rows.Scan(&w.ID, &w.Name, &w.NameZh, &kw, &src, &char); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(kw), &w.Keywords)
 		_ = json.Unmarshal([]byte(src), &w.Sources)
+		_ = json.Unmarshal([]byte(char), &w.Character)
 		out = append(out, w)
 	}
 	return out, rows.Err()

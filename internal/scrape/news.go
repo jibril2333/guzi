@@ -113,6 +113,9 @@ func (e *env) news(ctx context.Context, w store.Watch, src store.Source, known [
 		if err != nil || r.url == "" || seenURL[r.url] || newsSkipRe.MatchString(u.Hostname()) {
 			return
 		}
+		if strings.Contains(u.Path, "/gallery/") {
+			return // one picture of an article
+		}
 		if !containsAny(r.title, w.Keywords) || !isGoodsTitle(r.title) || tooOld(r.date) {
 			return
 		}

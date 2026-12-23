@@ -61,3 +61,12 @@ func TestHeadlineProduct(t *testing.T) {
 		}
 	}
 }
+
+func TestLists(t *testing.T) {
+	items := []RawItem{{Name: "カレンダーボード（B6判）"}, {Name: "アクリルスタンド 全8種"}}
+	for name, want := range map[string]bool{"40周年記念 特製Tシャツ": false, "ソウルジェムのアクリルスタンド": true} {
+		if got := lists(items, name); got != want {
+			t.Errorf("lists(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
