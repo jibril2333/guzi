@@ -32,6 +32,13 @@ func TestHealthReportsVersion(t *testing.T) {
 	}
 }
 
+func TestFavicon(t *testing.T) {
+	h := (&Server{Web: fstest.MapFS{}}).Handler()
+	if rec := get(t, h, "/favicon.ico"); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/icon.svg" {
+		t.Errorf("status %d, location %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()

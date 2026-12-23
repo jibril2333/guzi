@@ -59,6 +59,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /img/{name}", s.image)
 	mux.HandleFunc("GET /thumb/{size}/{name}", s.thumb)
+	// Asked for by clients that do not read the page.
+	mux.Handle("GET /favicon.ico", http.RedirectHandler("/icon.svg", http.StatusFound))
 	mux.Handle("GET /", s.spa())
 	return mux
 }
