@@ -403,11 +403,14 @@ func (r *Runner) completeTitles(ctx context.Context, e *env, w store.Watch, cand
 			}
 			full := fullTitle(t.Title, meta(doc, "og:title"))
 			if isSale(full) {
-				if err := r.Store.DeleteTheme(ctx, t.ID); err != nil {
+				gone, err := r.Store.DropTheme(ctx, t.ID)
+				if err != nil {
 					return err
 				}
-				_ = r.Store.SetPage(ctx, l.URL, "skip")
-				e.log("removed %q: a discount", full)
+				if gone {
+					_ = r.Store.SetPage(ctx, l.URL, "skip")
+					e.log("removed %q: a discount", full)
+				}
 			} else if full != t.Title {
 				if err := r.Store.SetTitle(ctx, t.ID, full); err != nil {
 					return err

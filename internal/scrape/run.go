@@ -274,12 +274,15 @@ func (r *Runner) retouch(ctx context.Context, e *env, w store.Watch) error {
 			return ctx.Err()
 		}
 		if listingRe.MatchString(t.Title) {
-			if err := r.Store.DeleteTheme(ctx, t.ID); err != nil {
+			gone, err := r.Store.DropTheme(ctx, t.ID)
+			if err != nil {
 				return err
 			}
-			_ = r.Store.SetPage(ctx, t.Key, "skip")
-			e.log("removed %q: a shop's listing", t.Title)
-			continue
+			if gone {
+				_ = r.Store.SetPage(ctx, t.Key, "skip")
+				e.log("removed %q: a shop's listing", t.Title)
+				continue
+			}
 		}
 		var items []store.Item
 		changed := false

@@ -118,7 +118,7 @@ async function pollStatus() {
   } else if (polling !== null) {
     polling = null;
     await loadThemes();
-    if (location.hash !== '#/settings') route();
+    if (!/^#\/(settings|favorites)/.test(location.hash)) route();
   }
 }
 
@@ -129,13 +129,13 @@ $('#refresh').addEventListener('click', async () => {
 
 // --- list ---
 
-const onList = () => !/^#\/(t\/|settings)/.test(location.hash);
+const onList = () => !/^#\/(t\/|settings|favorites)/.test(location.hash);
 
 function visibleThemes() {
   return state.themes.filter(t => !state.watch || t.watchId === state.watch);
 }
 
-const settingsLink = $('.topbar .to-settings').outerHTML;
+const pageLinks = $('.topbar .pages').outerHTML;
 
 function renderList() {
   document.title = '谷子';
@@ -143,7 +143,7 @@ function renderList() {
   const inWatch = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
   const tabs = `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
     `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
-  ).join('')}${settingsLink}</div>`;
+  ).join('')}${pageLinks}</div>`;
   const inPhase = inWatch.filter(x => PHASES[state.phase][1](x.p));
   if (state.phase === 'closing') inPhase.sort((a, b) => a.p.left - b.p.left);
   const all = inPhase.map(x => x.t);
@@ -164,19 +164,22 @@ function renderList() {
     app.innerHTML = filters + '<p class="empty">暂无主题</p>';
     return;
   }
-  app.innerHTML = filters + `<div class="grid">${shown.map(card).join('')}</div>`;
+  const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
+  app.innerHTML = filters + `<div class="grid">${shown.map(t => card(t, work(t))).join('')}</div>`;
   const row = $('.filters', app);
   if (row) row.scrollLeft = scrolled;
 }
 
-function card(t) {
+// card shows a theme; work is the name of its work, where it says more than
+// the page does.
+function card(t, work) {
   const isNew = state.lastVisit && t.firstSeen > state.lastVisit;
   const thumbs = (t.thumbs || []).slice(0, t.itemCount > 4 ? 3 : 4);
   const more = t.itemCount - thumbs.length;
   const cover = t.cover
     ? `<img src="${thumb('cover', t.cover)}" alt="" loading="lazy">`
     : '';
-  return `<a class="card" href="#/t/${t.id}">
+  return `<div class="cell"><a class="card" href="#/t/${t.id}">
     <div class="cover">${cover}
       <span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>
       ${isNew ? '<span class="dot" aria-label="新"></span>' : ''}
@@ -184,7 +187,7 @@ function card(t) {
     </div>
     ${thumbs.length ? `<div class="thumbs">${thumbs.map(f => `<img src="${thumb('mini', f)}" alt="" loading="lazy">`).join('')}${thumbs.length && more > 0 ? `<span class="more">+${more}</span>` : ''}</div>` : ''}
     <div class="card-body">
-      ${!state.watch && state.watches.length > 1 ? `<div class="card-work">${esc(watchName(state.watches.find(w => w.id === t.watchId)))}</div>` : ''}
+      ${work ? `<div class="card-work">${esc(work)}</div>` : ''}
       <h3 class="card-title">${esc(t.title)}</h3>
       <div class="card-meta">
         <span>${themeDate(t)}</span>
@@ -192,7 +195,88 @@ function card(t) {
         <span class="count">${t.itemCount} 件</span>
       </div>
     </div>
-  </a>`;
+  </a><div class="over">${favButton(t.id, t.favorite)}</div></div>`;
+}
+
+// --- favorites ---
+
+const starIcon = $('.topbar .pages svg').outerHTML;
+
+// Marks a theme, or the item of that name in it.
+function favButton(themeId, on, item = '') {
+  return `<button class="fav" type="button" data-fav="${themeId}" data-name="${esc(item)}" aria-label="收藏" title="收藏" aria-pressed="${!!on}">${starIcon}</button>`;
+}
+
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-fav]');
+  if (!b || b.disabled) return;
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  const show = v => { b.setAttribute('aria-pressed', v); countMarks(); };
+  show(on);
+  b.disabled = true;
+  try {
+    await sendJSON('PUT', '/api/favorites', { themeId: +b.dataset.fav, item: b.dataset.name, on });
+    const t = !b.dataset.name && state.themes.find(x => x.id === +b.dataset.fav);
+    if (t) t.favorite = on;
+  } catch {
+    show(!on);
+  }
+  b.disabled = false;
+});
+
+// What is unmarked on the favorites page stays there until the page is left,
+// so a slip can be undone.
+function countMarks() {
+  for (const n of app.querySelectorAll('[data-marks]')) {
+    n.textContent = `${n.closest('.section').querySelectorAll('.fav[aria-pressed="true"]').length} ${n.dataset.marks}`;
+  }
+}
+
+async function renderFavorites() {
+  document.title = '收藏 · 谷子';
+  const v = await getJSON('/api/favorites');
+  if (location.hash !== '#/favorites') return;
+  const section = (title, unit, body) => `<section class="section"><h2>${title}<span class="n" data-marks="${unit}"></span></h2>${body}</section>`;
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <div class="favorites">
+      <h1>收藏</h1>
+      ${v.themes.length ? section('主题', '个', `<div class="grid">${v.themes.map(t => card(t, v.works[t.watchId])).join('')}</div>`) : ''}
+      ${v.items.length ? section('品项', '件', itemTable(v.items, '主题', it => `<a href="#/t/${it.themeId}">${esc(it.themeTitle)}</a>`, it => favButton(it.themeId, true, it.name))) : ''}
+      ${v.themes.length || v.items.length ? '' : '<p class="empty">暂无收藏</p>'}
+    </div>`;
+  countMarks();
+  app.onclick = e => { openItem(e, v.items); }; // returning false would stop links
+}
+
+// itemTable lists items. The last column but the mark is up to the page.
+function itemTable(items, last, cell, mark) {
+  return `<table class="items">
+    <thead><tr><th>图片</th><th>品项</th><th>中文</th><th>价格</th><th>${last}</th><th aria-label="收藏"></th></tr></thead>
+    <tbody>${items.map((it, i) => {
+      const imgs = it.images || [];
+      const ph = imgs.length
+        ? `<div class="ph" data-item="${i}"><img src="${thumb('mini', imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
+        : '<div class="ph none"></div>';
+      return `<tr>
+        <td class="img">${ph}</td>
+        <td class="name">${esc(it.name)}</td>
+        <td class="zh">${esc(it.nameZh)}</td>
+        <td class="price">${esc(it.price)}</td>
+        <td class="spec">${cell(it)}</td>
+        <td class="mark">${mark(it)}</td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table>`;
+}
+
+// openItem shows the pictures of the item clicked, if one was.
+function openItem(e, items) {
+  const ph = e.target.closest('[data-item]');
+  if (!ph) return false;
+  const it = items[+ph.dataset.item];
+  openLightbox(it.images.map(f => ({ src: img(f), caption: it.nameZh ? `${it.name} · ${it.nameZh}` : it.name })), 0);
+  return true;
 }
 
 app.addEventListener('click', e => {
@@ -213,11 +297,11 @@ async function renderTheme(id) {
   try {
     t = await getJSON('/api/themes/' + id);
   } catch {
-    app.innerHTML = '<a class="back" href="#/">' + backIcon + '返回</a><p class="empty">暂无该主题</p>';
+    app.innerHTML = `<a class="back" href="${backTo}">` + backIcon + '返回</a><p class="empty">暂无该主题</p>';
     return;
   }
   document.title = t.title + ' · 谷子';
-  const watch = state.watches.find(w => w.id === t.watchId);
+  const watch = t.watch;
   const facts = [
     [watch && watch.character ? '角色' : '作品', esc(watchName(watch))],
     ['公布', t.announced ? fmtDate(t.announced) : ''],
@@ -228,32 +312,22 @@ async function renderTheme(id) {
   ].filter(([, v]) => v);
 
   const items = t.items || [];
-  const rows = items.map((it, i) => {
-    const imgs = it.images || [];
-    const ph = imgs.length
-      ? `<div class="ph" data-item="${i}"><img src="${thumb('mini', imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
-      : '<div class="ph none"></div>';
+  const marked = new Set(t.favoriteItems);
+  const spec = it => {
     const variants = it.variants && !it.name.includes(it.variants) ? it.variants : '';
-    const spec = [variants, ...(it.spec ? it.spec.split(' / ') : [])].filter(Boolean)
+    return [variants, ...(it.spec ? it.spec.split(' / ') : [])].filter(Boolean)
       .map(s => `<span>${esc(s)}</span>`).join('');
-    return `<tr>
-      <td class="img">${ph}</td>
-      <td class="name">${esc(it.name)}</td>
-      <td class="zh">${esc(it.nameZh)}</td>
-      <td class="price">${esc(it.price)}</td>
-      <td class="spec">${spec}</td>
-    </tr>`;
-  }).join('');
+  };
 
   const gallery = t.gallery || [];
   const cover = t.cover ? `<div class="hero-cover" data-cover><img src="${img(t.cover)}" alt=""></div>` : '';
 
   app.innerHTML = `
-    <a class="back" href="#/">${backIcon}返回</a>
+    <a class="back" href="${backTo}">${backIcon}返回</a>
     <section class="hero">
       ${cover}
       <div class="hero-info">
-        <div class="tags"><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>${phaseTag(phaseOf(t))}</div>
+        <div class="tags"><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>${phaseTag(phaseOf(t))}${favButton(t.id, t.favorite)}</div>
         <h1>${esc(t.title)}</h1>
         <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
         ${t.summary ? `<p class="summary">${esc(t.summary)}</p>` : ''}
@@ -261,10 +335,7 @@ async function renderTheme(id) {
     </section>
     <section class="section">
       <h2>品项<span class="n">${items.length} 件</span></h2>
-      ${items.length ? `<table class="items">
-        <thead><tr><th>图片</th><th>品项</th><th>中文</th><th>价格</th><th>规格</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>` : '<p class="empty">暂无品项</p>'}
+      ${items.length ? itemTable(items, '规格', spec, it => favButton(t.id, marked.has(it.name), it.name)) : '<p class="empty">暂无品项</p>'}
     </section>
     ${gallery.length ? `<section class="section">
       <h2>图片<span class="n">${gallery.length} 张</span></h2>
@@ -272,12 +343,7 @@ async function renderTheme(id) {
     </section>` : ''}`;
 
   app.onclick = e => {
-    const ph = e.target.closest('[data-item]');
-    if (ph) {
-      const it = items[+ph.dataset.item];
-      openLightbox(it.images.map(f => ({ src: img(f), caption: it.nameZh ? `${it.name} · ${it.nameZh}` : it.name })), 0);
-      return;
-    }
+    if (openItem(e, items)) return;
     const g = e.target.closest('[data-gallery]');
     if (g) {
       openLightbox(gallery.map(f => ({ src: img(f), caption: '' })), +g.dataset.gallery);
@@ -443,13 +509,22 @@ document.addEventListener('keydown', e => {
 // --- routing ---
 
 let listScroll = 0;
+let favScroll = 0;
+let backTo = '#/'; // the page a theme was opened from
+let at = '';
 function route() {
   closeLightbox();
   app.onclick = app.onchange = app.onsubmit = null;
   const m = location.hash.match(/^#\/t\/(\d+)/);
+  const fromTheme = at.startsWith('#/t/');
+  at = location.hash;
+  if (!m) backTo = at === '#/favorites' ? at : '#/';
   if (m) {
     renderTheme(m[1]).then(() => window.scrollTo(0, 0));
-  } else if (location.hash === '#/settings') {
+  } else if (at === '#/favorites') {
+    const y = fromTheme ? favScroll : 0;
+    renderFavorites().then(() => window.scrollTo(0, y));
+  } else if (at === '#/settings') {
     renderSettings().then(() => window.scrollTo(0, 0));
   } else {
     renderList();
@@ -459,6 +534,7 @@ function route() {
 window.addEventListener('hashchange', route);
 window.addEventListener('scroll', () => {
   if (onList()) listScroll = window.scrollY;
+  else if (location.hash === '#/favorites') favScroll = window.scrollY;
 }, { passive: true });
 
 async function loadWatches() {

@@ -311,6 +311,10 @@ WHERE id=?`,
 UPDATE themes SET first_seen = min(first_seen, (SELECT first_seen FROM themes WHERE id = ?)) WHERE id = ?`, from, id); err != nil {
 			return false, 0, err
 		}
+		// Both themes may be marked; one mark is enough then.
+		if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE favorites SET theme_id = ? WHERE theme_id = ?`, id, from); err != nil {
+			return false, 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM themes WHERE id = ?`, from); err != nil {
 			return false, 0, err
 		}
@@ -371,12 +375,6 @@ func nonNilLinks(v []Link) []Link {
 // SetTitle renames a theme.
 func (s *Store) SetTitle(ctx context.Context, id int64, title string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE themes SET title = ? WHERE id = ?`, title, id)
-	return err
-}
-
-// DeleteTheme removes a theme and its items.
-func (s *Store) DeleteTheme(ctx context.Context, id int64) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM themes WHERE id = ?`, id)
 	return err
 }
 

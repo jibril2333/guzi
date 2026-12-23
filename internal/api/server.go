@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/watches", s.watches)
 	mux.HandleFunc("GET /api/themes", s.themes)
 	mux.HandleFunc("GET /api/themes/{id}", s.theme)
+	mux.HandleFunc("GET /api/favorites", s.favorites)
+	mux.HandleFunc("PUT /api/favorites", s.setFavorite)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PUT /api/settings", s.changeSettings)
 	mux.HandleFunc("POST /api/settings/test", s.testNotification)
@@ -90,18 +93,18 @@ func (s *Server) themes(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	ids, err := s.Store.FavoriteThemes(r.Context())
+	if err != nil {
+		httpError(w, err)
+		return
+	}
 	paused := s.Store.Settings(r.Context()).PausedSet()
 	out := make([]card, 0, len(ts))
 	for _, t := range ts {
 		if paused[t.WatchID] {
 			continue
 		}
-		c := card{
-			ID: t.ID, WatchID: t.WatchID, Title: t.Title, Kind: t.Kind, Announced: t.Announced, Period: t.Period,
-			Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount,
-		}
-		c.Starts, c.Ends = days(t)
-		out = append(out, c)
+		out = append(out, cardOf(t, slices.Contains(ids, t.ID)))
 	}
 	writeJSON(w, out)
 }
@@ -120,6 +123,16 @@ type card struct {
 	Thumbs    []string `json:"thumbs,omitempty"`
 	FirstSeen int64    `json:"firstSeen"`
 	ItemCount int      `json:"itemCount"`
+	Favorite  bool     `json:"favorite"`
+}
+
+func cardOf(t store.Theme, favorite bool) card {
+	c := card{
+		ID: t.ID, WatchID: t.WatchID, Title: t.Title, Kind: t.Kind, Announced: t.Announced, Period: t.Period,
+		Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount, Favorite: favorite,
+	}
+	c.Starts, c.Ends = days(t)
+	return c
 }
 
 // days reads the first and last day of a theme out of its period.
@@ -146,11 +159,36 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	ids, err := s.Store.FavoriteThemes(r.Context())
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	items, err := s.Store.FavoriteItems(r.Context(), id)
+	if err != nil {
+		httpError(w, err)
+		return
+	}
 	d := struct {
 		*store.Theme
-		Starts string `json:"starts"`
-		Ends   string `json:"ends"`
-	}{Theme: t}
+		Starts   string `json:"starts"`
+		Ends     string `json:"ends"`
+		Favorite bool   `json:"favorite"`
+		// FavoriteItems holds the names of the items marked.
+		FavoriteItems []string     `json:"favoriteItems"`
+		Watch         *store.Watch `json:"watch"`
+	}{Theme: t, Favorite: slices.Contains(ids, id), FavoriteItems: []string{}}
+	ws, err := s.Store.ListWatches(r.Context())
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	if i := slices.IndexFunc(ws, func(x store.Watch) bool { return x.ID == t.WatchID }); i >= 0 {
+		d.Watch = &ws[i]
+	}
+	for _, it := range items {
+		d.FavoriteItems = append(d.FavoriteItems, it.Name)
+	}
 	d.Starts, d.Ends = days(*t)
 	writeJSON(w, d)
 }

@@ -12,6 +12,12 @@ includes announcements without a readable closing day), 进行中, 即将截止
 (closing within 14 days, soonest first) and 已结束. Days are counted in Japan
 time.
 
+Themes and single products can be marked as favorites; the favorites page lists
+them all, whether or not their work is still followed. Marks are kept in the
+database, so every device shows the same. They survive refreshes: a merged
+theme takes them along, a renamed product is shown as it was when marked, and
+the clean-up rules leave marked themes alone.
+
 Single Go binary with an embedded SPA, SQLite, and a local image store.
 
 ## Watches

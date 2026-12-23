@@ -48,6 +48,17 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_theme ON items(theme_id);
 
+-- What was marked as a favorite: a theme, or one item of it by name. Items are
+-- rewritten on every refresh and may be renamed, so a copy is kept in data.
+CREATE TABLE IF NOT EXISTS favorites (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  theme_id   INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+  item       TEXT NOT NULL DEFAULT '',     -- '' for the theme itself
+  data       TEXT NOT NULL DEFAULT 'null', -- JSON of the item when marked
+  created_at INTEGER NOT NULL,
+  UNIQUE (theme_id, item)
+);
+
 -- Remote image URL -> local file. Announcement pages are taken down once a
 -- campaign ends, so every image is kept locally the first time it is seen.
 CREATE TABLE IF NOT EXISTS images (

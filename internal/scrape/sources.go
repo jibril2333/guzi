@@ -568,8 +568,11 @@ func (e *env) dropEmptyTheme(ctx context.Context, watchID, u string) error {
 	}
 	for _, t := range themes {
 		if len(t.Sources) == 1 && t.Sources[0].URL == u && len(t.Items) == 0 {
-			e.log("removed %q: not about goods", t.Title)
-			return e.s.DeleteTheme(ctx, t.ID)
+			gone, err := e.s.DropTheme(ctx, t.ID)
+			if gone {
+				e.log("removed %q: not about goods", t.Title)
+			}
+			return err
 		}
 	}
 	return nil
