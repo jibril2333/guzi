@@ -564,6 +564,20 @@ let listScroll = 0;
 let favScroll = 0;
 let backTo = '#/'; // the page a theme was opened from
 let at = '';
+
+// Safari on a phone unfolds its toolbar on a tap, and while it does, puts the
+// page back where it was: a page shorter than the one before would open at its
+// end. The top is held until that is over or the page is touched.
+function toTop() {
+  window.scrollTo(0, 0);
+  if (!matchMedia('(pointer: coarse)').matches) return;
+  const over = new AbortController();
+  const opts = { passive: true, signal: over.signal };
+  window.addEventListener('scroll', () => { if (window.scrollY > 0) window.scrollTo(0, 0); }, opts);
+  window.addEventListener('touchstart', () => over.abort(), opts);
+  setTimeout(() => over.abort(), 800);
+}
+
 function route() {
   closeLightbox();
   app.onclick = app.onchange = app.onsubmit = null;
@@ -572,12 +586,12 @@ function route() {
   at = location.hash;
   if (!m) backTo = at === '#/favorites' ? at : '#/';
   if (m) {
-    renderTheme(m[1]).then(() => window.scrollTo(0, 0));
+    renderTheme(m[1]).then(toTop);
   } else if (at === '#/favorites') {
     const y = fromTheme ? favScroll : 0;
-    renderFavorites().then(() => window.scrollTo(0, y));
+    renderFavorites().then(() => y ? window.scrollTo(0, y) : toTop());
   } else if (at === '#/settings') {
-    renderSettings().then(() => window.scrollTo(0, 0));
+    renderSettings().then(toTop);
   } else {
     renderList();
     window.scrollTo(0, listScroll);
