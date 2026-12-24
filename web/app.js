@@ -514,6 +514,19 @@ lb.el.addEventListener('click', e => {
   else if (e.target.closest('.lb-next')) step(1);
   else if (e.target.closest('.lb-close') || e.target === lb.el || e.target.tagName === 'FIGURE') closeLightbox();
 });
+let swipe = null;
+lb.el.addEventListener('touchstart', e => {
+  // Two fingers zoom, and a zoomed picture is dragged about.
+  const zoomed = window.visualViewport && window.visualViewport.scale > 1.01;
+  swipe = e.touches.length === 1 && !zoomed ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+}, { passive: true });
+lb.el.addEventListener('touchend', e => {
+  if (!swipe || lb.list.length < 2) return;
+  const dx = e.changedTouches[0].clientX - swipe.x;
+  const dy = e.changedTouches[0].clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+});
 document.addEventListener('keydown', e => {
   if (lb.el.hidden) return;
   if (e.key === 'Escape') closeLightbox();
