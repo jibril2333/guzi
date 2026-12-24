@@ -181,6 +181,11 @@ docker run -d --name guzi -p 3020:3020 -v guzi-data:/data ghcr.io/jibril2333/guz
 A bind-mounted `/data` has to be writable by the user the container runs as.
 `GET /api/health` reports the commit the image was built from.
 
+The site has no login of its own. Put one in front of it before opening it to
+the internet. Behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/),
+the iOS app logs in through the browser: it opens `GET /api/app-login`, which
+hands the token of that login over to the app.
+
 ## Tests
 
 ```bash
