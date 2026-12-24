@@ -1,6 +1,6 @@
-// Package thumb serves pictures cropped and scaled to the boxes the pages show
-// them in. Announcement pictures run to several megabytes, and a front page
-// shows hundreds of them.
+// Package thumb serves pictures scaled to the boxes the pages show them in.
+// Announcement pictures run to several megabytes, and a front page shows
+// hundreds of them.
 package thumb
 
 import (
@@ -25,16 +25,21 @@ import (
 // Sizes are the boxes pictures are shown in, by the name used in URLs. They
 // are about twice the CSS size, for phone screens.
 var Sizes = map[string]image.Point{
-	"cover": {X: 800, Y: 500}, // theme card
-	"tile":  {X: 480, Y: 480}, // gallery
-	"mini":  {X: 216, Y: 216}, // product thumbnail
+	"cover": {X: 800, Y: 500},   // theme card
+	"tile":  {X: 480, Y: 480},   // gallery
+	"mini":  {X: 216, Y: 216},   // product thumbnail
+	"hero":  {X: 1200, Y: 1200}, // top of a theme page, not cropped
 }
+
+// light is the size in bytes up to which a picture that is not cropped is
+// served as it is.
+const light = 300 << 10
 
 // maxPixels bounds the memory one picture takes to decode.
 const maxPixels = 60_000_000
 
 // ErrUnsupported marks a picture that is to be served as it is.
-var ErrUnsupported = errors.New("thumb: picture cannot be scaled")
+var ErrUnsupported = errors.New("thumb: picture is not scaled")
 
 // Maker scales pictures from Src into Dir, each once.
 type Maker struct {
@@ -55,6 +60,16 @@ func (m *Maker) File(ctx context.Context, size, name string) (string, error) {
 	if !ok {
 		return "", fs.ErrNotExist
 	}
+	whole := size == "hero"
+	if whole {
+		st, err := os.Stat(filepath.Join(m.Src, name))
+		if err != nil {
+			return "", err
+		}
+		if st.Size() <= light {
+			return "", ErrUnsupported
+		}
+	}
 	out := m.path(size, name)
 	if _, err := os.Stat(out); err == nil {
 		return out, nil
@@ -73,6 +88,9 @@ func (m *Maker) File(ctx context.Context, size, name string) (string, error) {
 	img, err := decode(filepath.Join(m.Src, name))
 	if err != nil {
 		return "", err
+	}
+	if whole {
+		return out, write(out, scale(img, img.Bounds(), within(img.Bounds().Size(), box)))
 	}
 	return out, write(out, fit(img, box))
 }
@@ -112,6 +130,24 @@ func fit(img image.Image, box image.Point) image.Image {
 	if cw < box.X {
 		size = image.Pt(cw, ch)
 	}
+	return scale(img, crop, size)
+}
+
+// within returns the largest size of the shape of p that fits box, and p
+// itself when it does.
+func within(p, box image.Point) image.Point {
+	switch {
+	case p.X <= box.X && p.Y <= box.Y:
+		return p
+	case p.X*box.Y > p.Y*box.X:
+		return image.Pt(box.X, max(p.Y*box.X/p.X, 1))
+	default:
+		return image.Pt(max(p.X*box.Y/p.Y, 1), box.Y)
+	}
+}
+
+// scale draws the crop of img at a size, on white.
+func scale(img image.Image, crop image.Rectangle, size image.Point) image.Image {
 	out := image.NewRGBA(image.Rectangle{Max: size})
 	draw.Draw(out, out.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	draw.CatmullRom.Scale(out, out.Bounds(), img, crop, draw.Over, nil)

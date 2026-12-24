@@ -60,12 +60,16 @@ func (s *Server) Handler() http.Handler {
 		time.Sleep(50 * time.Millisecond)
 		writeJSON(w, s.status(r.Context()))
 	})
-	mux.HandleFunc("GET /img/{name}", s.image)
-	mux.HandleFunc("GET /thumb/{size}/{name}", s.thumb)
 	// Asked for by clients that do not read the page.
 	mux.Handle("GET /favicon.ico", http.RedirectHandler("/icon.svg", http.StatusFound))
 	mux.Handle("GET /", s.spa())
-	return mux
+
+	// Pictures are compressed already.
+	all := http.NewServeMux()
+	all.HandleFunc("GET /img/{name}", s.image)
+	all.HandleFunc("GET /thumb/{size}/{name}", s.thumb)
+	all.Handle("/", compress(mux))
+	return all
 }
 
 type statusResp struct {
@@ -200,7 +204,7 @@ func plainName(name string) bool {
 }
 
 // thumb serves a picture scaled to one of thumb.Sizes, or as it is when it
-// cannot be scaled.
+// is not to be scaled.
 func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !plainName(name) {

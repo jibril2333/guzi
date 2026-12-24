@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io/fs"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,6 +73,24 @@ func TestFile(t *testing.T) {
 		t.Errorf("small: %v %v", got.Bounds().Size(), got.At(50, 50))
 	}
 
+	// The top of a theme page shows the whole picture: a large file scaled to
+	// the box, a light one as it is.
+	noise := image.NewNRGBA(image.Rect(0, 0, 1500, 500))
+	rand.New(rand.NewSource(1)).Read(noise.Pix)
+	save(t, src, "large.png", noise)
+	if p, err = m.File(ctx, "hero", "large.png"); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, p).Bounds().Size(); got != image.Pt(1200, 400) {
+		t.Errorf("hero: %v", got)
+	}
+	if _, err := m.File(ctx, "hero", "wide.png"); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("light picture: %v", err)
+	}
+	if _, err := m.File(ctx, "hero", "none.png"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing hero: %v", err)
+	}
+
 	if err := os.WriteFile(filepath.Join(src, "odd.avif"), []byte("not a picture"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +105,20 @@ func TestFile(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(m.Dir, "*", ".tmp-*")); len(left) > 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestWithin(t *testing.T) {
+	box := image.Pt(1200, 1200)
+	for p, want := range map[image.Point]image.Point{
+		image.Pt(800, 600):   image.Pt(800, 600),
+		image.Pt(3125, 3125): image.Pt(1200, 1200),
+		image.Pt(2000, 3000): image.Pt(800, 1200),
+		image.Pt(2400, 600):  image.Pt(1200, 300),
+		image.Pt(9000, 2):    image.Pt(1200, 1),
+	} {
+		if got := within(p, box); got != want {
+			t.Errorf("within(%v) = %v, want %v", p, got, want)
+		}
 	}
 }

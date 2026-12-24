@@ -123,8 +123,9 @@ not fetched again.
 5. **Images** are downloaded once and kept under `data/img/`; announcement
    pages are taken down after a campaign, the archive is not. Lists and tables
    show copies scaled to their frame, made after each refresh and kept under
-   `data/thumb/`; that directory can be deleted at any time. A theme's cover
-   and the full-screen view use the original.
+   `data/thumb/`; that directory can be deleted at any time. The cover on a
+   theme page is scaled down when the file is large; the full-screen view uses
+   the original.
 6. **Translation.** Item names are rendered in Chinese with a collector
    glossary (`internal/translate/glossary.go`: 缶バッジ → 吧唧, アクリルスタンド
    → 亚克力立牌, トレーディング → 盲抽 …); only the Japanese

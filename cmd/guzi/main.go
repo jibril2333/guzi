@@ -114,8 +114,8 @@ func main() {
 	}
 }
 
-// makeThumbs scales the pictures of the front page ahead of the first visit.
-// Those of theme pages are made when asked for.
+// makeThumbs scales the pictures of the front page and the covers of theme
+// pages ahead of the first visit. The rest are made when asked for.
 func makeThumbs(ctx context.Context, st *store.Store, m *thumb.Maker) {
 	ts, err := st.ListThemes(ctx, "")
 	if err != nil {
@@ -125,6 +125,7 @@ func makeThumbs(ctx context.Context, st *store.Store, m *thumb.Maker) {
 	for _, t := range ts {
 		if t.Cover != "" {
 			_, _ = m.File(ctx, "cover", t.Cover)
+			_, _ = m.File(ctx, "hero", t.Cover)
 		}
 		for _, f := range t.Thumbs {
 			_, _ = m.File(ctx, "mini", f)

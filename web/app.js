@@ -43,7 +43,7 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 const img = f => '/img/' + encodeURIComponent(f);
-// Sizes are those of internal/thumb: cover, tile, mini.
+// Sizes are those of internal/thumb: cover, tile, mini, hero.
 const thumb = (size, f) => `/thumb/${size}/` + encodeURIComponent(f);
 
 function fmtDate(iso) { return iso ? iso.replaceAll('-', '.') : ''; }
@@ -141,7 +141,29 @@ function visibleThemes() {
 
 const pageLinks = $('.topbar .pages').outerHTML;
 
+// Cards are drawn a batch at a time, the next one well before the last card
+// comes into view. The number drawn is kept, so that the list is as long as it
+// was when it is drawn again.
+const BATCH = 60;
+let drawn = BATCH;
+let ahead = null;
+function drawAhead(total, cards) {
+  let n = drawn;
+  if (n >= total) return;
+  const grid = $('.grid', app);
+  ahead = new IntersectionObserver(seen => {
+    if (!seen.at(-1).isIntersecting) return;
+    ahead.disconnect();
+    grid.insertAdjacentHTML('beforeend', cards(n, n + BATCH));
+    n += BATCH;
+    drawn = Math.max(drawn, n);
+    if (n < total) ahead.observe(grid.lastElementChild);
+  }, { rootMargin: '0px 0px 3000px' });
+  ahead.observe(grid.lastElementChild);
+}
+
 function renderList() {
+  ahead?.disconnect();
   document.title = '谷子';
   const now = today();
   const watch = state.watches.find(w => w.id === state.watch);
@@ -179,7 +201,9 @@ function renderList() {
     return;
   }
   const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
-  app.innerHTML = filters + `<div class="grid">${shown.map(t => card(t, work(t))).join('')}</div>`;
+  const cards = (from, to) => shown.slice(from, to).map(t => card(t, work(t))).join('');
+  app.innerHTML = filters + `<div class="grid">${cards(0, drawn)}</div>`;
+  drawAhead(shown.length, cards);
   for (const [row, x] of scrolled) if ($(row, app)) $(row, app).scrollLeft = x;
 }
 
@@ -335,7 +359,7 @@ async function renderTheme(id) {
   };
 
   const gallery = t.gallery || [];
-  const cover = t.cover ? `<div class="hero-cover" data-cover><img src="${img(t.cover)}" alt=""></div>` : '';
+  const cover = t.cover ? `<div class="hero-cover" data-cover><img src="${thumb('hero', t.cover)}" alt=""></div>` : '';
 
   app.innerHTML = `
     <a class="back" href="${backTo}">${backIcon}返回</a>
