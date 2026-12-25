@@ -95,7 +95,10 @@ var defaultWatches = []store.Watch{
 		Keywords: []string{"ノーゲーム・ノーライフ", "ノーゲームノーライフ", "ノゲノラ"},
 		Sources: []store.Source{
 			{Type: "prtimes", Keyword: "ノーゲーム・ノーライフ"},
-			{Type: "news", Keyword: "ノーゲーム・ノーライフ"},
+			{Type: "news", Keyword: "ノーゲーム・ノーライフ,ノゲノラ", URL: "https://collabo-cafe.com/events/category/nogame-nolife/"},
+		},
+		Characters: []store.Character{
+			{ID: "jibril", NameZh: "吉普莉尔", Names: []string{"ジブリール", "Jibril", "JIBRIL"}, Voice: "田村ゆかり"},
 		},
 	},
 	{
