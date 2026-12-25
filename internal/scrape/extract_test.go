@@ -73,6 +73,42 @@ func TestImageBelowName(t *testing.T) {
 	}
 }
 
+// The article shows its pictures below the names, the shop cards after it
+// above them: neither takes a picture of the other.
+func TestCardsKeepTheirPicture(t *testing.T) {
+	p := page(t, `<html><body><article>
+<h3>缶バッジコレクション</h3><p>価格：6,600円（税込）</p><img src="/a.jpg">
+<h3>クリアファイル</h3><p>価格：550円（税込）</p><img src="/b.jpg">
+<h3>ミニメモ</h3><p>価格：440円（税込）</p><img src="/c.jpg">
+<ul>
+<li><div><img src="/kid.jpg"></div><p>アクリルスタンド/怪盗キッド</p><a href="/1">詳細を見る</a></li>
+<li><div><img src="/amuro.jpg"></div><p>アクリルスタンド/安室透</p><a href="/2">詳細を見る</a></li>
+<li><div><img src="/heiji.jpg"></div><p>アクリルスタンド/服部平次</p><a href="/3">詳細を見る</a></li>
+</ul>
+</article></body></html>`)
+	want := []string{"a.jpg", "b.jpg", "c.jpg", "kid.jpg", "amuro.jpg", "heiji.jpg"}
+	if len(p.Items) != len(want) {
+		t.Fatalf("items = %q", names(p.Items))
+	}
+	for i, img := range want {
+		if len(p.Items[i].Images) != 1 || !strings.HasSuffix(p.Items[i].Images[0], "/"+img) {
+			t.Errorf("%s images = %v, want %s", p.Items[i].Name, p.Items[i].Images, img)
+		}
+	}
+}
+
+// An entry with the name first is only the start of its section: the pictures
+// after the list belong to it too.
+func TestListedNameBeforePictures(t *testing.T) {
+	p := page(t, `<html><body><main>
+<ul><li>■アクリルカード 全3種<br>【価格】660円（税込）<br><img src="/k1.jpg"></li></ul><img src="/k2.jpg"><img src="/k3.jpg">
+<ul><li>■アクリルスタンド 全3種<br>【価格】1,650円（税込）<br><img src="/s1.jpg"></li></ul><img src="/s2.jpg">
+</main></body></html>`)
+	if len(p.Items) != 2 || len(p.Items[0].Images) != 3 || len(p.Items[1].Images) != 2 {
+		t.Fatalf("items = %+v", p.Items)
+	}
+}
+
 // A press release names each product in a heading and again in a spec
 // table; that is one item.
 func TestRepeatedNameIsOneItem(t *testing.T) {

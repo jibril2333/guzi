@@ -122,6 +122,7 @@ type Token struct {
 	Text    string
 	Img     string
 	Heading bool
+	Card    int // numbers the list entry (<li>) it stands in; 0 outside of any
 }
 
 var blockTags = map[atom.Atom]bool{
@@ -228,10 +229,11 @@ func Linearize(n *html.Node, base *url.URL) []Token {
 	var out []Token
 	var line strings.Builder
 	heading := false
+	card, cards := 0, 0
 	flush := func() {
 		t := clean(line.String())
 		if t != "" {
-			out = append(out, Token{Text: t, Heading: heading})
+			out = append(out, Token{Text: t, Heading: heading, Card: card})
 		}
 		line.Reset()
 	}
@@ -258,14 +260,14 @@ func Linearize(n *html.Node, base *url.URL) []Token {
 				for _, img := range findAll(n, byTag(atom.Img)) {
 					if u := imgURL(img, base); u != "" && !junkImgRe.MatchString(u) && !tinyImg(img) {
 						flush()
-						out = append(out, Token{Img: u})
+						out = append(out, Token{Img: u, Card: card})
 					}
 				}
 				return
 			case atom.Img:
 				if u := imgURL(n, base); u != "" && !junkImgRe.MatchString(u) && !tinyImg(n) {
 					flush()
-					out = append(out, Token{Img: u})
+					out = append(out, Token{Img: u, Card: card})
 				}
 				return
 			case atom.Source:
@@ -278,12 +280,18 @@ func Linearize(n *html.Node, base *url.URL) []Token {
 		if isBlock {
 			flush()
 		}
+		around := card
+		if n.Type == html.ElementNode && n.DataAtom == atom.Li {
+			cards++
+			card = cards
+		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c, h)
 		}
 		if isBlock {
 			flush()
 		}
+		card = around
 	}
 	walk(n, false)
 	flush()

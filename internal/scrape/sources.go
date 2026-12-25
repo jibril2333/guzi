@@ -93,7 +93,7 @@ const refreshDays = 60
 // rulesVersion numbers the extraction rules. Raise it when a change corrects
 // what earlier versions read wrongly: each watch then reads its older pages
 // once more.
-const rulesVersion = "4"
+const rulesVersion = "5"
 
 type env struct {
 	s      *store.Store

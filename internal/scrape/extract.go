@@ -346,8 +346,31 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 		return nil
 	}
 
-	// Pages put a product's picture either just above its name or below
-	// its details. Most items preceded by a picture means the former.
+	// A list entry with a picture and then the name of one product, such as
+	// the card of a shop, shows that product, whatever the rest of the page
+	// does.
+	named, pictures := map[int]int{}, map[int][]string{}
+	for _, h := range heads {
+		named[toks[h.idx].Card]++
+	}
+	for _, h := range heads {
+		card := toks[h.idx].Card
+		if card == 0 || named[card] > 1 {
+			continue
+		}
+		from := h.idx
+		for from > 0 && toks[from-1].Card == card {
+			from--
+		}
+		for _, t := range toks[from:h.idx] {
+			if t.Img != "" && len(pictures[card]) < 12 {
+				pictures[card] = appendUniq(pictures[card], t.Img)
+			}
+		}
+	}
+
+	// Elsewhere pages put a product's picture either just above its name or
+	// below its details. Most items preceded by a picture means the former.
 	before := 0
 	for _, h := range heads {
 		if h.idx > 0 && toks[h.idx-1].Img != "" {
@@ -407,13 +430,15 @@ func ExtractItems(toks []Token, pre *regexp.Regexp) []RawItem {
 				}
 				continue
 			}
-			if !imageAbove && !stopped && len(it.Images) < 12 {
+			if !imageAbove && !stopped && len(it.Images) < 12 && pictures[t.Card] == nil {
 				it.Images = appendUniq(it.Images, t.Img)
 			}
 		}
-		if imageAbove {
+		if own := pictures[toks[h.idx].Card]; own != nil {
+			it.Images = own
+		} else if imageAbove {
 			var imgs []string
-			for j := h.idx - 1; j >= 0 && toks[j].Img != "" && len(imgs) < 8; j-- {
+			for j := h.idx - 1; j >= 0 && toks[j].Img != "" && pictures[toks[j].Card] == nil && len(imgs) < 8; j-- {
 				imgs = append([]string{toks[j].Img}, imgs...)
 			}
 			it.Images = imgs
