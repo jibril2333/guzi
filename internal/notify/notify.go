@@ -40,23 +40,41 @@ func New(server, topic, token string) *Ntfy {
 // Enabled reports whether a topic is configured.
 func (n *Ntfy) Enabled() bool { return n != nil && n.Topic != "" }
 
-type payload struct {
-	Topic   string   `json:"topic"`
-	Title   string   `json:"title,omitempty"`
-	Message string   `json:"message"`
-	Tags    []string `json:"tags,omitempty"`
+// Several projects of the same owner notify the same phone. The name and the
+// icon open every message, so that its sender is recognised at a glance.
+const (
+	site = "谷子"
+	icon = "package" // shown as 📦
+)
+
+// Message is one notification: the event in the title, one fact on each line.
+type Message struct {
+	Event string
+	Lines []string
+	// URL is opened when the notification is tapped. Empty for none.
+	URL string
 }
 
-// Send posts a notification. Both title and body may be UTF-8.
-func (n *Ntfy) Send(ctx context.Context, title, body, tags string) error {
+type payload struct {
+	Topic   string   `json:"topic"`
+	Title   string   `json:"title"`
+	Message string   `json:"message"`
+	Tags    []string `json:"tags"`
+	Click   string   `json:"click,omitempty"`
+}
+
+// Send posts a notification. Its texts may be UTF-8.
+func (n *Ntfy) Send(ctx context.Context, m Message) error {
 	if !n.Enabled() {
 		return nil
 	}
-	p := payload{Topic: n.Topic, Title: title, Message: body}
-	if tags != "" {
-		p.Tags = strings.Split(tags, ",")
-	}
-	buf, err := json.Marshal(p)
+	buf, err := json.Marshal(payload{
+		Topic:   n.Topic,
+		Title:   site + " · " + m.Event,
+		Message: strings.Join(m.Lines, "\n"),
+		Tags:    []string{icon},
+		Click:   m.URL,
+	})
 	if err != nil {
 		return err
 	}

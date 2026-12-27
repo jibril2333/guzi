@@ -159,14 +159,16 @@ Everything else is set on the settings page and stored in the database:
 
 - the time between two refreshes, 6 hours by default, counted from the last run;
 - [ntfy](https://ntfy.sh) notifications: server, topic, access token, and the
-  address links in notifications lead to. None are sent without a topic. The
-  token is not sent back to the browser;
+  address of the site that a tapped notification opens. None are sent without a
+  topic. The token is not sent back to the browser;
 - which watches are followed. One that is switched off is neither refreshed nor
   shown; its themes are kept.
 
 The first run of a watch records its history without notifying, as does the
 first one after it was switched off. Later runs notify new themes and themes
-whose line-up grew.
+whose line-up grew. A notification is titled `谷子 · <work> 新周边 N 件` or
+`谷子 · <work> 新增品项 N 件`; the text gives the theme, its kind and its dates,
+and a tap opens the theme.
 
 ## Docker
 

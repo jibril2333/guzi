@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/rei/guzi/internal/notify"
+	"github.com/rei/guzi/internal/period"
 	"github.com/rei/guzi/internal/store"
 	"github.com/rei/guzi/internal/translate"
 )
@@ -333,25 +335,53 @@ func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n 
 	if r.Store.Meta(ctx, "seeded:"+w.ID) == "" {
 		return
 	}
-	var title string
-	switch {
-	case isNew:
-		title = w.Name + " · " + t.Title
-	case added > 0:
-		title = fmt.Sprintf("%s · %s +%d 件", w.Name, t.Title, added)
-	default:
+	m, ok := announcement(w, t, n, isNew, added)
+	if !ok {
 		return
 	}
-	body := fmt.Sprintf("%s · %d 件", kindLabels[t.Kind], n)
-	if t.Period != "" {
-		body += "\n" + t.Period
-	}
 	if set.SiteURL != "" {
-		body += "\n" + set.SiteURL + fmt.Sprintf("/#/t/%d", t.ID)
+		m.URL = fmt.Sprintf("%s/#/t/%d", set.SiteURL, t.ID)
 	}
-	if err := ntfy.Send(ctx, title, body, "package"); err != nil {
+	if err := ntfy.Send(ctx, m); err != nil {
 		log.Printf("ntfy: %v", err)
 	}
+}
+
+// announcement words the notification of a theme that is new or has grown by
+// added items. Anything else is not worth one.
+func announcement(w store.Watch, t *store.Theme, n int, isNew bool, added int) (notify.Message, bool) {
+	var m notify.Message
+	name := cmp.Or(w.NameZh, w.Name)
+	switch {
+	case isNew:
+		m.Event = fmt.Sprintf("%s 新周边 %d 件", name, n)
+	case added > 0:
+		m.Event = fmt.Sprintf("%s 新增品项 %d 件", name, added)
+	default:
+		return m, false
+	}
+	m.Lines = []string{t.Title, kindLabels[t.Kind]}
+	if when := dates(t); when != "" {
+		m.Lines = append(m.Lines, when)
+	}
+	return m, true
+}
+
+// dates words the period of a theme in brief, in the format of the site.
+func dates(t *store.Theme) string {
+	starts, ends := period.Parse(t.Period, cmp.Or(t.Announced, time.Now().Format("2006-01-02")))
+	starts, ends = strings.ReplaceAll(starts, "-", "."), strings.ReplaceAll(ends, "-", ".")
+	switch {
+	case starts != "" && ends != "" && starts != ends:
+		return starts + " – " + ends
+	case starts != "" && ends != "":
+		return starts
+	case starts != "":
+		return starts + " 开始"
+	case ends != "":
+		return ends + " 结束"
+	}
+	return ""
 }
 
 // markSeeded records that a watch's history is in, so later finds are news.

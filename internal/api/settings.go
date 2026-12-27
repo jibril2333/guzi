@@ -150,12 +150,8 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, msg)
 		return
 	}
-	body := "测试通知"
-	if v.SiteURL != "" {
-		body += "\n" + v.SiteURL
-	}
 	n := notify.New(v.Ntfy.Server, v.Ntfy.Topic, v.Ntfy.Token)
-	if err := n.Send(r.Context(), "谷子", body, "package"); err != nil {
+	if err := n.Send(r.Context(), notify.Message{Event: "测试通知", Lines: []string{"ntfy 通知已接通"}, URL: v.SiteURL}); err != nil {
 		log.Printf("ntfy: %v", err)
 		writeError(w, http.StatusBadGateway, "发送失败："+err.Error())
 		return

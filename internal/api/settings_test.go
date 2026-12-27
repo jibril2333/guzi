@@ -138,7 +138,7 @@ func TestTestNotification(t *testing.T) {
 	}))
 	defer ntfy.Close()
 	rec := send(h, "POST", "/api/settings/test", `{"server":"`+ntfy.URL+`","topic":"goods","token":"tk","siteUrl":"https://guzi.example.com"}`)
-	if rec.Code != http.StatusNoContent || auth != "Bearer tk" || !strings.Contains(body, "谷子") || !strings.Contains(body, "https://guzi.example.com") {
+	if rec.Code != http.StatusNoContent || auth != "Bearer tk" || !strings.Contains(body, `"title":"谷子 · 测试通知"`) || !strings.Contains(body, `"click":"https://guzi.example.com"`) {
 		t.Errorf("status %d, auth %q, body %q", rec.Code, auth, body)
 	}
 	if rec := send(h, "POST", "/api/settings/test", `{"server":"`+ntfy.URL+`"}`); rec.Code != http.StatusBadRequest {
