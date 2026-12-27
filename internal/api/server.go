@@ -45,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/themes/{id}", s.theme)
 	mux.HandleFunc("GET /api/favorites", s.favorites)
 	mux.HandleFunc("PUT /api/favorites", s.setFavorite)
+	mux.HandleFunc("PUT /api/seen", s.setSeen)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PUT /api/settings", s.changeSettings)
 	mux.HandleFunc("POST /api/settings/test", s.testNotification)
@@ -103,13 +104,18 @@ func (s *Server) themes(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	seen, err := s.Store.SeenThemes(r.Context())
+	if err != nil {
+		httpError(w, err)
+		return
+	}
 	paused := s.Store.Settings(r.Context()).PausedSet()
 	out := make([]card, 0, len(ts))
 	for _, t := range ts {
 		if paused[t.WatchID] {
 			continue
 		}
-		out = append(out, cardOf(t, slices.Contains(ids, t.ID)))
+		out = append(out, cardOf(t, slices.Contains(ids, t.ID), seen[t.ID]))
 	}
 	writeJSON(w, out)
 }
@@ -129,14 +135,15 @@ type card struct {
 	FirstSeen int64    `json:"firstSeen"`
 	ItemCount int      `json:"itemCount"`
 	Favorite  bool     `json:"favorite"`
+	Seen      bool     `json:"seen"`
 	// Characters holds the IDs of the characters it names.
 	Characters []string `json:"characters"`
 }
 
-func cardOf(t store.Theme, favorite bool) card {
+func cardOf(t store.Theme, favorite, seen bool) card {
 	c := card{
 		ID: t.ID, WatchID: t.WatchID, Title: t.Title, Kind: t.Kind, Announced: t.Announced, Period: t.Period,
-		Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount, Favorite: favorite, Characters: t.Characters,
+		Cover: t.Cover, Thumbs: t.Thumbs, FirstSeen: t.FirstSeen, ItemCount: t.ItemCount, Favorite: favorite, Seen: seen, Characters: t.Characters,
 	}
 	c.Starts, c.Ends = days(t)
 	return c
@@ -171,6 +178,11 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	seen, err := s.Store.SeenThemes(r.Context())
+	if err != nil {
+		httpError(w, err)
+		return
+	}
 	items, err := s.Store.FavoriteItems(r.Context(), id)
 	if err != nil {
 		httpError(w, err)
@@ -181,10 +193,11 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		Starts   string `json:"starts"`
 		Ends     string `json:"ends"`
 		Favorite bool   `json:"favorite"`
+		Seen     bool   `json:"seen"`
 		// FavoriteItems holds the names of the items marked.
 		FavoriteItems []string     `json:"favoriteItems"`
 		Watch         *store.Watch `json:"watch"`
-	}{Theme: t, Favorite: slices.Contains(ids, id), FavoriteItems: []string{}}
+	}{Theme: t, Favorite: slices.Contains(ids, id), Seen: seen[id], FavoriteItems: []string{}}
 	ws, err := s.Store.ListWatches(r.Context())
 	if err != nil {
 		httpError(w, err)

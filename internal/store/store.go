@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -337,10 +338,17 @@ WHERE id=?`,
 		}
 		rows.Close()
 	}
-	for _, from := range absorbed {
-		if from == id {
-			continue
+	merged := slices.DeleteFunc(slices.Clone(absorbed), func(from int64) bool { return from == id })
+	if len(merged) > 0 {
+		all := merged
+		if !isNew {
+			all = append([]int64{id}, merged...)
 		}
+		if err := mergeSeen(ctx, tx, id, all); err != nil {
+			return false, 0, err
+		}
+	}
+	for _, from := range merged {
 		if _, err := tx.ExecContext(ctx, `
 UPDATE themes SET first_seen = min(first_seen, (SELECT first_seen FROM themes WHERE id = ?)) WHERE id = ?`, from, id); err != nil {
 			return false, 0, err

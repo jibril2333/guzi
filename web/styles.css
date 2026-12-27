@@ -137,7 +137,16 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
    favorites and settings is at the end of the tabs. On a phone the tabs fill
    their row and it is in the top bar. */
 .pages { gap: 4px; }
-.phases .pages { display: flex; align-self: center; margin-left: auto; }
+.phases .pages { display: flex; align-self: center; }
+/* The way to leave out what was seen, at the far end from the tabs. */
+.phases .hide {
+  display: inline-flex; align-items: center; align-self: center; margin: 0 0 0 auto; padding: 0 13px 0 10px;
+  min-height: 32px; border: 1px solid var(--line); color: var(--ink-2); font-size: 13px;
+}
+.phases .hide[aria-pressed="true"] { border-color: var(--ink); color: var(--bg); font-weight: 400; }
+.phases .hide .label { margin-left: 6px; }
+.phases .hide .n { color: inherit; opacity: .6; }
+.hide circle, .eye circle { fill: currentColor; }
 .topbar .pages { display: none; }
 @media (hover: none), (max-width: 760px) {
   .phases .pages { display: none; }
@@ -221,25 +230,34 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
 .card-meta .period { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .card-meta .count { margin-left: auto; flex: none; color: var(--ink-2); }
 
-/* --- favorites --- */
-.fav {
+/* Seen before: it steps back behind the others. */
+main > .grid .seen .card { opacity: .45; }
+.seen .dot { display: none; }
+.leaving { opacity: 0; transition: opacity .15s; }
+
+/* --- favorites, seen --- */
+.fav, .eye {
   position: relative; display: inline-grid; place-items: center; flex: none;
   width: 34px; height: 34px; border-radius: 50%; color: var(--ink-3); transition: color .15s, opacity .15s;
 }
-.fav:hover { color: var(--ink); }
+.fav:hover, .eye:hover { color: var(--ink); }
 .fav[aria-pressed="true"] { color: var(--fav); }
 .fav[aria-pressed="true"] path { fill: currentColor; }
+.eye[aria-pressed="true"] { color: var(--accent); }
+.eye[aria-pressed="true"] path { fill: currentColor; }
+.eye[aria-pressed="true"] circle { fill: var(--surface); }
 /* On a card it lies over the corner of the cover. With a mouse it shows on the
    card pointed at, and on those marked. */
 .over { position: absolute; inset: 0 0 auto; aspect-ratio: 16 / 10; pointer-events: none; }
-.over .fav {
+.over .fav, .over .eye {
   position: absolute; right: 10px; bottom: 10px; pointer-events: auto;
   background: color-mix(in srgb, var(--surface) 88%, transparent);
 }
+.over .eye { right: 54px; }
 @media (hover: hover) {
-  .cell:not(:hover) .fav:not([aria-pressed="true"], :focus-visible) { opacity: 0; }
+  .cell:not(:hover) :is(.fav, .eye):not([aria-pressed="true"], :focus-visible) { opacity: 0; }
 }
-.tags .fav { margin: -6px 0 -6px auto; }
+.tags .marks { display: flex; gap: 10px; margin: -6px 0 -6px auto; }
 .items td.mark { width: 48px; padding-left: 0; text-align: right; }
 .items td.spec a:hover { color: var(--accent); }
 .favorites h1 { font: 600 24px/1.45 var(--serif); letter-spacing: .01em; }
@@ -401,12 +419,18 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
   .lightbox { grid-template-columns: 44px 1fr 44px; }
 }
 
+/* Beside the tabs there is no room for words. */
+@media (max-width: 480px) {
+  .phases .hide { width: 34px; min-height: 34px; padding: 0; justify-content: center; }
+  .phases .hide .label, .phases .hide .n { display: none; }
+}
+
 /* --- touch: every control takes a 44px finger --- */
 @media (pointer: coarse) {
   .icon-btn { width: 44px; height: 44px; }
   .sync, .pages { gap: 0; }
   .sync { margin-right: -8px; }
-  .fav::after { content: ""; position: absolute; inset: -5px; }
+  .fav::after, .eye::after { content: ""; position: absolute; inset: -5px; }
   /* The row grows around the chips, or its scrolling would cut their reach. */
   .watches, .filters { padding-block: 6px; margin-block: -6px; }
   .filters { margin-bottom: 12px; }

@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS favorites (
   UNIQUE (theme_id, item)
 );
 
+-- Themes marked as seen. A theme that gains items is taken out again.
+CREATE TABLE IF NOT EXISTS seen (
+  theme_id   INTEGER PRIMARY KEY REFERENCES themes(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+
 -- Remote image URL -> local file. Announcement pages are taken down once a
 -- campaign ends, so every image is kept locally the first time it is seen.
 CREATE TABLE IF NOT EXISTS images (

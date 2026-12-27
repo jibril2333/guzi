@@ -205,6 +205,11 @@ func (r *Runner) run(ctx context.Context) (Status, error) {
 			if e.reread {
 				added = 0 // read better, not announced now
 			}
+			if added > 0 && !isNew {
+				if err := r.Store.SetSeen(ctx, t.ID, false); err != nil {
+					e.log("unmark %s: %v", t.Key, err)
+				}
+			}
 			r.announce(ctx, w, t, len(items), isNew, added)
 		}
 		if ctx.Err() == nil && e.reread {

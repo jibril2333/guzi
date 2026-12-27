@@ -33,6 +33,7 @@ const state = {
   character: '', // of the watch chosen
   kind: '',
   phase: 'current',
+  hideSeen: localGet('guzi.hideSeen') === '1',
   lastVisit: 0,
 };
 
@@ -146,31 +147,36 @@ const pageLinks = $('.topbar .pages').outerHTML;
 // was when it is drawn again.
 const BATCH = 60;
 let drawn = BATCH;
+let shown = []; // the themes listed
 let ahead = null;
-function drawAhead(total, cards) {
-  let n = drawn;
-  if (n >= total) return;
+function drawAhead() {
+  ahead?.disconnect();
   const grid = $('.grid', app);
-  ahead = new IntersectionObserver(seen => {
-    if (!seen.at(-1).isIntersecting) return;
-    ahead.disconnect();
+  const n = grid.children.length;
+  if (n >= shown.length) return;
+  ahead = new IntersectionObserver(entries => {
+    if (!entries.at(-1).isIntersecting) return;
     grid.insertAdjacentHTML('beforeend', cards(n, n + BATCH));
-    n += BATCH;
-    drawn = Math.max(drawn, n);
-    if (n < total) ahead.observe(grid.lastElementChild);
+    drawn = Math.max(drawn, n + BATCH);
+    drawAhead();
   }, { rootMargin: '0px 0px 3000px' });
   ahead.observe(grid.lastElementChild);
 }
 
-function renderList() {
-  ahead?.disconnect();
-  document.title = '谷子';
+function cards(from, to) {
+  const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
+  return shown.slice(from, to).map(t => card(t, work(t))).join('');
+}
+
+// listing gives the themes chosen, and the rows of filters above them.
+function listing() {
   const now = today();
   const watch = state.watches.find(w => w.id === state.watch);
   const cast = watch && !soleCharacter(watch) ? watch.characters : [];
   if (!cast.some(c => c.id === state.character)) state.character = '';
   const names = c => x => !c || x.t.characters.includes(c);
-  const ofWork = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
+  const everything = visibleThemes().map(t => ({ t, p: phaseOf(t, now) }));
+  const ofWork = everything.filter(x => !(state.hideSeen && x.t.seen));
   const inWatch = ofWork.filter(names(state.character));
   const chips = (row, data, on, list) => `<div class="filters ${row}">${list.map(([k, label, n]) =>
     `<button class="chip" type="button" data-${data}="${esc(k)}" aria-pressed="${on === k}">${esc(label)}<span class="n">${n}</span></button>`
@@ -179,9 +185,9 @@ function renderList() {
   const characters = cast.length
     ? chips('cast', 'character', state.character, [{ id: '', nameZh: '全部' }, ...cast].map(c => [c.id, c.nameZh, inPhaseOfWork.filter(names(c.id)).length]))
     : '';
-  const tabs = `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
+  const tabs = seen => `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
     `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
-  ).join('')}${pageLinks}</div>`;
+  ).join('')}<button class="chip hide" type="button" data-hide aria-label="隐藏看过" title="隐藏看过" aria-pressed="${state.hideSeen}">${state.hideSeen ? eyeOffIcon : eyeIcon}<span class="label">隐藏看过</span><span class="n">${seen}</span></button>${pageLinks}</div>`;
   const inPhase = inWatch.filter(x => PHASES[state.phase][1](x.p));
   if (state.phase === 'closing') inPhase.sort((a, b) => a.p.left - b.p.left);
   const all = inPhase.map(x => x.t);
@@ -189,22 +195,54 @@ function renderList() {
   for (const t of all) counts[t.kind] = (counts[t.kind] || 0) + 1;
   const kinds = Object.keys(KINDS).filter(k => counts[k]);
   if (state.kind && !counts[state.kind]) state.kind = '';
-  const shown = state.kind ? all.filter(t => t.kind === state.kind) : all;
+  const ofKind = t => !state.kind || t.kind === state.kind;
+  const seen = everything.filter(x => x.t.seen && names(state.character)(x) && PHASES[state.phase][1](x.p) && ofKind(x.t)).length;
 
-  const filters = characters + tabs + (kinds.length > 1
+  const filters = characters + tabs(seen) + (kinds.length > 1
     ? chips('kinds', 'kind', state.kind, [['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])])
     : '');
+  return { filters, themes: all.filter(ofKind) };
+}
 
+function renderList() {
+  ahead?.disconnect();
+  document.title = '谷子';
+  const { filters, themes } = listing();
+  shown = themes;
+  keepRows(() => {
+    app.innerHTML = filters + (shown.length ? `<div class="grid">${cards(0, drawn)}</div>` : '<p class="empty">暂无主题</p>');
+  });
+  if (shown.length) drawAhead();
+}
+
+// keepRows leaves the rows of filters scrolled as they were while draw makes them anew.
+function keepRows(draw) {
   const scrolled = ['.cast', '.kinds'].map(row => [row, $(row, app)?.scrollLeft || 0]);
-  if (!shown.length) {
-    app.innerHTML = filters + '<p class="empty">暂无主题</p>';
-    return;
-  }
-  const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
-  const cards = (from, to) => shown.slice(from, to).map(t => card(t, work(t))).join('');
-  app.innerHTML = filters + `<div class="grid">${cards(0, drawn)}</div>`;
-  drawAhead(shown.length, cards);
+  draw();
   for (const [row, x] of scrolled) if ($(row, app)) $(row, app).scrollLeft = x;
+}
+
+// afterSeen brings the list up to date with a theme marked in it. The other
+// cards stay as they are, so nothing flickers under the finger.
+async function afterSeen(cell, on) {
+  const leaves = on && state.hideSeen;
+  if (leaves) {
+    cell.classList.add('leaving');
+    await new Promise(done => setTimeout(done, 160));
+  }
+  if (!onList() || !cell.isConnected) return;
+  const before = shown.length;
+  const { filters, themes } = listing();
+  if (!themes.length || themes.length !== before - leaves) return renderList();
+  shown = themes;
+  const grid = $('.grid', app);
+  keepRows(() => {
+    while (app.firstElementChild !== grid) app.firstElementChild.remove();
+    grid.insertAdjacentHTML('beforebegin', filters);
+  });
+  if (!leaves) return cell.classList.toggle('seen', on);
+  cell.remove();
+  drawAhead();
 }
 
 // card shows a theme; work is the name of its work, where it says more than
@@ -216,7 +254,7 @@ function card(t, work) {
   const cover = t.cover
     ? `<img src="${thumb('cover', t.cover)}" alt="" loading="lazy">`
     : '';
-  return `<div class="cell"><a class="card" href="#/t/${t.id}">
+  return `<div class="cell${t.seen ? ' seen' : ''}"><a class="card" href="#/t/${t.id}">
     <div class="cover">${cover}
       <span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>
       ${isNew ? '<span class="dot" aria-label="新"></span>' : ''}
@@ -232,12 +270,15 @@ function card(t, work) {
         <span class="count">${t.itemCount} 件</span>
       </div>
     </div>
-  </a><div class="over">${favButton(t.id, t.favorite)}</div></div>`;
+  </a><div class="over">${seenButton(t.id, t.seen)}${favButton(t.id, t.favorite)}</div></div>`;
 }
 
 // --- favorites ---
 
 const starIcon = $('.topbar .pages svg').outerHTML;
+const eye = more => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.9"/>${more}</svg>`;
+const eyeIcon = eye('');
+const eyeOffIcon = eye('<path d="M4.5 4.5l15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>');
 
 // Marks a theme, or the item of that name in it.
 function favButton(themeId, on, item = '') {
@@ -257,6 +298,27 @@ app.addEventListener('click', async e => {
     if (t) t.favorite = on;
   } catch {
     show(!on);
+  }
+  b.disabled = false;
+});
+
+function seenButton(themeId, on) {
+  return `<button class="eye" type="button" data-seen="${themeId}" aria-label="看过" title="看过" aria-pressed="${!!on}">${eyeIcon}</button>`;
+}
+
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-seen]');
+  if (!b || b.disabled) return;
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  b.setAttribute('aria-pressed', on);
+  b.disabled = true;
+  try {
+    await sendJSON('PUT', '/api/seen', { themeId: +b.dataset.seen, on });
+    const t = state.themes.find(x => x.id === +b.dataset.seen);
+    if (t) t.seen = on;
+    if (onList()) await afterSeen(b.closest('.cell'), on);
+  } catch {
+    b.setAttribute('aria-pressed', !on);
   }
   b.disabled = false;
 });
@@ -317,9 +379,12 @@ function openItem(e, items) {
 }
 
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-kind], [data-phase], [data-character]');
+  const b = e.target.closest('[data-kind], [data-phase], [data-character], [data-hide]');
   if (!b) return;
-  if (b.dataset.phase) state.phase = b.dataset.phase;
+  if (b.dataset.hide !== undefined) {
+    state.hideSeen = !state.hideSeen;
+    localSet('guzi.hideSeen', state.hideSeen ? '1' : '');
+  } else if (b.dataset.phase) state.phase = b.dataset.phase;
   else if (b.dataset.character !== undefined) state.character = b.dataset.character;
   else state.kind = b.dataset.kind;
   renderList();
@@ -366,7 +431,7 @@ async function renderTheme(id) {
     <section class="hero">
       ${cover}
       <div class="hero-info">
-        <div class="tags"><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>${phaseTag(phaseOf(t))}${favButton(t.id, t.favorite)}</div>
+        <div class="tags"><span class="kind ${esc(t.kind)}">${KINDS[t.kind] || KINDS.goods}</span>${phaseTag(phaseOf(t))}<span class="marks">${seenButton(t.id, t.seen)}${favButton(t.id, t.favorite)}</span></div>
         <h1>${esc(t.title)}</h1>
         <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
         ${t.summary ? `<p class="summary">${esc(t.summary)}</p>` : ''}

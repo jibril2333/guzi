@@ -18,6 +18,10 @@ database, so every device shows the same. They survive refreshes: a merged
 theme takes them along, a renamed product is shown as it was when marked, and
 the clean-up rules leave marked themes alone.
 
+Themes can also be marked as seen, which hides them from the front page while
+隐藏看过 is on. A seen theme that gains products, or that is merged with one not
+seen, is unmarked.
+
 Single Go binary with an embedded SPA, SQLite, and a local image store.
 
 ## Watches

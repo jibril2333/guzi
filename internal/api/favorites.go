@@ -30,6 +30,11 @@ func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err)
 		return
 	}
+	seen, err := s.Store.SeenThemes(ctx)
+	if err != nil {
+		httpError(w, err)
+		return
+	}
 	byID := make(map[int64]store.Theme, len(all))
 	for _, t := range all {
 		byID[t.ID] = t
@@ -37,7 +42,7 @@ func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
 	out := favoritesView{Themes: make([]card, 0, len(ids))}
 	for _, id := range ids {
 		if t, ok := byID[id]; ok {
-			out.Themes = append(out.Themes, cardOf(t, true))
+			out.Themes = append(out.Themes, cardOf(t, true, seen[id]))
 		}
 	}
 	ws, err := s.Store.ListWatches(ctx)
