@@ -13,6 +13,9 @@ type Settings struct {
 	Ntfy          Ntfy `json:"ntfy"`
 	// SiteURL is where links in notifications lead; without it there is none.
 	SiteURL string `json:"siteUrl"`
+	// RemindDays is how many days before its end a theme marked is announced
+	// once more; with 0 it is not.
+	RemindDays int `json:"remindDays"`
 	// Paused holds the IDs of watches that are neither refreshed nor shown.
 	Paused []string `json:"paused"`
 }
@@ -28,7 +31,7 @@ const settingsKey = "settings"
 
 // Settings returns the stored settings, with defaults for those never set.
 func (s *Store) Settings(ctx context.Context) Settings {
-	v := Settings{IntervalHours: 6, Ntfy: Ntfy{Server: "https://ntfy.sh"}}
+	v := Settings{IntervalHours: 6, RemindDays: 3, Ntfy: Ntfy{Server: "https://ntfy.sh"}}
 	_ = json.Unmarshal([]byte(s.Meta(ctx, settingsKey)), &v)
 	return v
 }

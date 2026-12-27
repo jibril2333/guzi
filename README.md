@@ -20,7 +20,23 @@ the clean-up rules leave marked themes alone.
 
 Themes can also be marked as seen, which hides them from the front page while
 隐藏看过 is on. A seen theme that gains products, or that is merged with one not
-seen, is unmarked.
+seen, is unmarked. 全部标为看过 marks everything listed under the chosen work,
+period and kind, and can be undone for ten seconds.
+
+The search looks through the titles, works and characters of themes and the
+Japanese and Chinese names of products. Every word has to match; one may name
+the theme and another the product. It is limited to the work chosen in the top
+bar.
+
+The calendar counts, for each day, the themes that start and those that end, and
+lists the themes of the chosen day and the days after it. It leaves out themes
+without a readable date.
+
+A product can be recorded as 想买, 已下单 or 已到货 with a price, a number and the
+day it was ordered. The price is read out of the announcement (the first one
+given, tax included) and can be changed. The purchases page sums up what was
+ordered by month; what is only wanted does not count. Like favorites, purchases
+survive refreshes.
 
 Single Go binary with an embedded SPA, SQLite, and a local image store.
 
@@ -165,6 +181,7 @@ Everything else is set on the settings page and stored in the database:
 - [ntfy](https://ntfy.sh) notifications: server, topic, access token, and the
   address of the site that a tapped notification opens. None are sent without a
   topic. The token is not sent back to the browser;
+- how many days before its end a theme is announced once more, 3 by default;
 - which watches are followed. One that is switched off is neither refreshed nor
   shown; its themes are kept.
 
@@ -173,6 +190,11 @@ first one after it was switched off. Later runs notify new themes and themes
 whose line-up grew. A notification is titled `谷子 · <work> 新周边 N 件` or
 `谷子 · <work> 新增品项 N 件`; the text gives the theme, its kind and its dates,
 and a tap opens the theme.
+
+A reminder, titled `谷子 · <work> 剩余 N 天`, is sent once for each theme that is
+a favorite, or that holds a favorite or wanted product not yet ordered, between
+9:00 and 21:00 Japan time. If the last day is put off, it is sent again for the
+new one.
 
 ## Docker
 

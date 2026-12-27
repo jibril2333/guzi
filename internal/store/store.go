@@ -354,8 +354,10 @@ UPDATE themes SET first_seen = min(first_seen, (SELECT first_seen FROM themes WH
 			return false, 0, err
 		}
 		// Both themes may be marked; one mark is enough then.
-		if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE favorites SET theme_id = ? WHERE theme_id = ?`, id, from); err != nil {
-			return false, 0, err
+		for _, table := range []string{"favorites", "purchases", "reminders"} {
+			if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE `+table+` SET theme_id = ? WHERE theme_id = ?`, id, from); err != nil {
+				return false, 0, err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM themes WHERE id = ?`, from); err != nil {
 			return false, 0, err

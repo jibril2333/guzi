@@ -101,10 +101,11 @@ GROUP BY f.id ORDER BY f.id DESC`, themeID)
 }
 
 // DropTheme removes a theme and its items, unless something in it is a
-// favorite. It reports whether the theme is gone.
+// favorite or a purchase. It reports whether the theme is gone.
 func (s *Store) DropTheme(ctx context.Context, id int64) (bool, error) {
 	var one int
-	err := s.DB.QueryRowContext(ctx, `SELECT 1 FROM favorites WHERE theme_id = ? LIMIT 1`, id).Scan(&one)
+	err := s.DB.QueryRowContext(ctx, `
+SELECT 1 FROM favorites WHERE theme_id = ?1 UNION SELECT 1 FROM purchases WHERE theme_id = ?1 LIMIT 1`, id).Scan(&one)
 	if err == nil {
 		return false, nil
 	}

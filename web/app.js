@@ -34,6 +34,7 @@ const state = {
   kind: '',
   phase: 'current',
   hideSeen: localGet('guzi.hideSeen') === '1',
+  purchases: new Map(), // by theme and item, as key() puts them
   lastVisit: 0,
 };
 
@@ -101,7 +102,12 @@ $('#watches').addEventListener('click', e => {
   localSet('guzi.watch', state.watch);
   renderWatches();
   if (onList()) renderList();
-  else location.hash = '#/';
+  else if (pageOf(at) === 'calendar') renderCalendar();
+  else if (pageOf(at) === 'search') {
+    found.drawn = BATCH;
+    if (found.view) showFound();
+    window.scrollTo(0, 0);
+  } else location.hash = '#/';
 });
 
 function setSync(st) {
@@ -123,7 +129,7 @@ async function pollStatus() {
   } else if (polling !== null) {
     polling = null;
     await loadThemes();
-    if (!/^#\/(settings|favorites)/.test(location.hash)) route();
+    if (onList() || at.startsWith('#/t/')) route();
   }
 }
 
@@ -134,7 +140,7 @@ $('#refresh').addEventListener('click', async () => {
 
 // --- list ---
 
-const onList = () => !/^#\/(t\/|settings|favorites)/.test(location.hash);
+const onList = () => !/^#\/(t\/|settings|favorites|purchases|search|calendar)/.test(location.hash);
 
 function visibleThemes() {
   return state.themes.filter(t => !state.watch || t.watchId === state.watch);
@@ -149,19 +155,19 @@ const BATCH = 60;
 let drawn = BATCH;
 let shown = []; // the themes listed
 let ahead = null;
-function drawAhead() {
+function grow(list, total, html, note) {
   ahead?.disconnect();
-  const grid = $('.grid', app);
-  const n = grid.children.length;
-  if (n >= shown.length) return;
+  const n = list.children.length;
+  if (!n || n >= total) return;
   ahead = new IntersectionObserver(entries => {
     if (!entries.at(-1).isIntersecting) return;
-    grid.insertAdjacentHTML('beforeend', cards(n, n + BATCH));
-    drawn = Math.max(drawn, n + BATCH);
-    drawAhead();
+    list.insertAdjacentHTML('beforeend', html(n, n + BATCH));
+    note(n + BATCH);
+    grow(list, total, html, note);
   }, { rootMargin: '0px 0px 3000px' });
-  ahead.observe(grid.lastElementChild);
+  ahead.observe(list.lastElementChild);
 }
+const drawAhead = () => grow($('.grid', app), shown.length, cards, n => { drawn = Math.max(drawn, n); });
 
 function cards(from, to) {
   const work = t => state.watch || state.watches.length < 2 ? '' : watchName(state.watches.find(w => w.id === t.watchId));
@@ -187,7 +193,7 @@ function listing() {
     : '';
   const tabs = seen => `<div class="phases">${Object.entries(PHASES).map(([k, [label, test]]) =>
     `<button type="button" data-phase="${k}" aria-pressed="${state.phase === k}">${label}<span class="n">${inWatch.filter(x => test(x.p)).length}</span></button>`
-  ).join('')}<button class="chip hide" type="button" data-hide aria-label="隐藏看过" title="隐藏看过" aria-pressed="${state.hideSeen}">${state.hideSeen ? eyeOffIcon : eyeIcon}<span class="label">隐藏看过</span><span class="n">${seen}</span></button>${pageLinks}</div>`;
+  ).join('')}${seenTools(seen)}${pageLinks}</div>`;
   const inPhase = inWatch.filter(x => PHASES[state.phase][1](x.p));
   if (state.phase === 'closing') inPhase.sort((a, b) => a.p.left - b.p.left);
   const all = inPhase.map(x => x.t);
@@ -202,6 +208,67 @@ function listing() {
     ? chips('kinds', 'kind', state.kind, [['', '全部', all.length], ...kinds.map(k => [k, KINDS[k], counts[k]])])
     : '');
   return { filters, themes: all.filter(ofKind) };
+}
+
+// seenTools are the button that hides what was seen and the one that marks all
+// that is listed. Where the row is too narrow for both, they are a menu.
+function seenTools(seen) {
+  const icon = state.hideSeen ? eyeOffIcon : eyeIcon;
+  const n = `<span class="n">${seen}</span>`;
+  return `<button class="chip hide seen-more" type="button" popovertarget="seenTools" aria-label="看过" title="看过" aria-pressed="${state.hideSeen}">${icon}${n}</button>
+    <div class="seen-tools" id="seenTools" popover>
+      <button class="chip hide" type="button" data-hide aria-pressed="${state.hideSeen}">${icon}<span class="label">隐藏看过</span>${n}</button>
+      <button class="chip hide" type="button" data-all-seen>${checksIcon}<span class="label">全部标为看过</span></button>
+    </div>`;
+}
+
+app.addEventListener('toggle', e => {
+  if (e.target.id !== 'seenTools' || e.newState !== 'open') return;
+  const from = $('.seen-more', app).getBoundingClientRect();
+  e.target.style.top = `${from.bottom + 8}px`;
+  e.target.style.right = `${document.documentElement.clientWidth - from.right}px`;
+}, true);
+
+// Marks what is listed. It may be a lot, so it can be taken back for a while.
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-all-seen]');
+  if (!b || b.disabled) return;
+  const themes = shown.filter(t => !t.seen);
+  if (!themes.length) return $('#seenTools').hidePopover?.();
+  const mark = async on => {
+    await sendJSON('PUT', '/api/seen', { themeIds: themes.map(t => t.id), on });
+    for (const old of themes) {
+      const t = state.themes.find(x => x.id === old.id); // read again in the meantime
+      if (t) t.seen = on;
+    }
+    if (onList()) renderList();
+  };
+  b.disabled = true;
+  try {
+    await mark(true);
+    window.scrollTo(0, 0);
+    toast(`${themes.length} 个主题已标为看过`, '撤销', () => mark(false));
+  } catch {
+    b.disabled = false;
+    toast('标记失败');
+  }
+});
+
+// toast tells what was done for some seconds, with a way to undo it.
+let toastOver = 0;
+function toast(text, action, act) {
+  const el = $('#toast');
+  clearTimeout(toastOver);
+  el.innerHTML = `<span>${esc(text)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+  el.hidden = false;
+  const close = () => { el.hidden = true; };
+  if (action) {
+    $('button', el).onclick = async () => {
+      close();
+      try { await act(); } catch { toast(`${action}失败`); }
+    };
+  }
+  toastOver = setTimeout(close, action ? 10_000 : 4_000);
 }
 
 function renderList() {
@@ -275,14 +342,20 @@ function card(t, work) {
 
 // --- favorites ---
 
-const starIcon = $('.topbar .pages svg').outerHTML;
+const starIcon = $('.topbar .pages [href="#/favorites"] svg').outerHTML;
 const eye = more => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.9"/>${more}</svg>`;
 const eyeIcon = eye('');
+const checksIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M2.8 12.6l4.4 4.4 9-10M11.6 16.4l.8.6 9-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const eyeOffIcon = eye('<path d="M4.5 4.5l15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>');
 
 // Marks a theme, or the item of that name in it.
 function favButton(themeId, on, item = '') {
   return `<button class="fav" type="button" data-fav="${themeId}" data-name="${esc(item)}" aria-label="收藏" title="收藏" aria-pressed="${!!on}">${starIcon}</button>`;
+}
+
+// itemMarks are the buttons at the end of the row of an item.
+function itemMarks(themeId, it, favorite) {
+  return favButton(themeId, favorite, it.name) + bagButton(themeId, it);
 }
 
 app.addEventListener('click', async e => {
@@ -331,6 +404,11 @@ function countMarks() {
   }
 }
 
+// What is marked and what is bought are two sides of one page.
+const twins = on => `<h1 class="twins">${[['#/favorites', '收藏'], ['#/purchases', '购买']].map(([to, name]) =>
+  to === on ? `<span>${name}</span>` : `<a href="${to}">${name}</a>`).join('')}</h1>`;
+const themeLink = it => `<a href="#/t/${it.themeId}">${esc(it.themeTitle)}</a>`;
+
 async function renderFavorites() {
   document.title = '收藏 · 谷子';
   const v = await getJSON('/api/favorites');
@@ -339,34 +417,292 @@ async function renderFavorites() {
   app.innerHTML = `
     <a class="back" href="#/">${backIcon}返回</a>
     <div class="favorites">
-      <h1>收藏</h1>
+      ${twins('#/favorites')}
       ${v.themes.length ? section('主题', '个', `<div class="grid">${v.themes.map(t => card(t, v.works[t.watchId])).join('')}</div>`) : ''}
-      ${v.items.length ? section('品项', '件', itemTable(v.items, '主题', it => `<a href="#/t/${it.themeId}">${esc(it.themeTitle)}</a>`, it => favButton(it.themeId, true, it.name))) : ''}
+      ${v.items.length ? section('品项', '件', itemTable(v.items, '主题', themeLink, it => itemMarks(it.themeId, it, true))) : ''}
       ${v.themes.length || v.items.length ? '' : '<p class="empty">暂无收藏</p>'}
     </div>`;
   countMarks();
+  showBought();
   app.onclick = e => { openItem(e, v.items); }; // returning false would stop links
 }
 
-// itemTable lists items. The last column but the mark is up to the page.
-function itemTable(items, last, cell, mark) {
+// --- purchases ---
+
+const bagIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5.4 8.4h13.2l1 10a1.8 1.8 0 0 1-1.8 2H6.2a1.8 1.8 0 0 1-1.8-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.6 11V7a3.4 3.4 0 0 1 6.8 0v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const STATES = { want: '想买', ordered: '已下单', arrived: '已到货' };
+const key = (themeId, name) => `${themeId}\n${name}`;
+const yen = n => `¥${n.toLocaleString('en-US')}`;
+
+function bagButton(themeId, it) {
+  return `<button class="bag" type="button" data-buy="${themeId}" data-name="${esc(it.name)}" data-yen="${it.yen ?? ''}" aria-label="购买" title="购买" aria-pressed="${state.purchases.has(key(themeId, it.name))}">${bagIcon}</button>`;
+}
+
+async function loadPurchases() {
+  const v = await getJSON('/api/purchases');
+  state.purchases = new Map(v.items.map(p => [key(p.themeId, p.name), p]));
+  return v;
+}
+
+// showBought puts the state of what is bought beside the items on the page.
+function showBought() {
+  for (const b of app.querySelectorAll('.bag')) {
+    const p = state.purchases.get(key(b.dataset.buy, b.dataset.name));
+    b.setAttribute('aria-pressed', !!p);
+    const at = b.closest('tr').querySelector('.bought');
+    if (at) at.innerHTML = p ? `<span class="state ${p.state}">${STATES[p.state]}${p.count > 1 ? ` × ${p.count}` : ''}</span>` : '';
+  }
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-buy]');
+  if (b) openBuy(+b.dataset.buy, b.dataset.name, b.closest('tr').querySelector('.zh').textContent, b.dataset.yen);
+});
+
+const buy = $('#buy');
+function openBuy(themeId, name, nameZh, price) {
+  const p = state.purchases.get(key(themeId, name));
+  const v = p || { state: 'want', yen: price, count: 1, day: '' };
+  buy.innerHTML = `<form method="dialog" novalidate>
+    <h2>${esc(name)}</h2>
+    ${nameZh ? `<p class="zh">${esc(nameZh)}</p>` : ''}
+    <div class="segments">${Object.entries(STATES).map(([k, label]) =>
+      `<label><input type="radio" name="state" value="${k}"${k === v.state ? ' checked' : ''}><span>${label}</span></label>`).join('')}</div>
+    <label class="field"><span>单价（円）</span><input name="yen" type="number" inputmode="numeric" min="0" step="1" value="${v.yen ?? ''}"></label>
+    <label class="field"><span>数量</span><input name="count" type="number" inputmode="numeric" min="1" max="999" step="1" value="${v.count}"></label>
+    <label class="field day"><span>下单日期</span><input name="day" type="date" value="${v.day || today()}"></label>
+    <p class="note bad" role="status"></p>
+    <div class="actions">
+      <button class="btn primary" type="submit" value="save">保存</button>
+      <button class="btn" type="button" data-close>取消</button>
+      ${p ? '<button class="btn drop" type="submit" value="drop">移除</button>' : ''}
+    </div>
+  </form>`;
+  const form = $('form', buy);
+  const f = form.elements;
+  const dayOrNot = () => { $('.day', buy).hidden = f.state.value === 'want'; };
+  dayOrNot();
+  form.onchange = dayOrNot;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const body = { themeId, item: name, state: '' };
+    if (e.submitter?.value !== 'drop') {
+      Object.assign(body, { state: f.state.value, yen: f.yen.value === '' ? null : Math.round(+f.yen.value), count: Math.round(+f.count.value), day: f.day.value });
+    }
+    const buttons = form.querySelectorAll('.btn');
+    for (const b of buttons) b.disabled = true;
+    try {
+      await sendJSON('PUT', '/api/purchases', body);
+      await loadPurchases();
+      buy.close();
+      if (location.hash === '#/purchases') renderPurchases();
+      else showBought();
+    } catch (err) {
+      $('.note', buy).textContent = err.message;
+      for (const b of buttons) b.disabled = false;
+    }
+  };
+  buy.showModal();
+}
+buy.addEventListener('click', e => { if (e.target === buy || e.target.closest('[data-close]')) buy.close(); });
+
+async function renderPurchases() {
+  document.title = '购买 · 谷子';
+  const v = await loadPurchases();
+  if (location.hash !== '#/purchases') return;
+  const sum = list => list.reduce((n, p) => n + (p.yen ?? 0) * p.count, 0);
+  const pieces = list => list.reduce((n, p) => n + p.count, 0);
+  const items = Object.keys(STATES).flatMap(k => v.items.filter(p => p.state === k));
+  for (const p of items) {
+    p.amount = `<span class="amount">${p.yen == null ? '¥ —' : yen(p.yen)}${p.count > 1 ? ` × ${p.count}` : ''}</span>${p.day ? `<span class="on">${fmtDate(p.day)}</span>` : ''}`;
+  }
+  const most = Math.max(1, ...v.months.map(m => m.yen));
+  const section = k => {
+    const list = items.filter(p => p.state === k);
+    if (!list.length) return '';
+    return `<section class="section"><h2>${STATES[k]}<span class="n">${pieces(list)} 件</span><span class="n">${yen(sum(list))}</span></h2>
+      ${itemTable(items, '主题', themeLink, it => bagButton(it.themeId, it), items.indexOf(list[0]), items.indexOf(list[0]) + list.length)}</section>`;
+  };
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <div class="favorites">
+      ${twins('#/purchases')}
+      ${v.months.length ? `<section class="section spent"><h2>花费<span class="n">${yen(v.months.reduce((n, m) => n + m.yen, 0))}</span></h2>
+        <table>${v.months.map(m => `<tr><th>${m.month.replace('-', '.')}</th>
+          <td class="bar"><i style="width:${m.yen / most * 100}%"></i></td><td>${m.count} 件</td><td class="sum">${yen(m.yen)}</td></tr>`).join('')}</table></section>` : ''}
+      ${Object.keys(STATES).map(section).join('')}
+      ${items.length ? '' : '<p class="empty">暂无购买记录</p>'}
+    </div>`;
+  app.onclick = e => { openItem(e, items); };
+}
+
+// --- search ---
+
+const found = { q: '', view: null, part: '', drawn: BATCH };
+let asked = 0;
+
+function renderSearch(q, back) {
+  document.title = '搜索 · 谷子';
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <label class="searchbar">${$('.topbar .pages [href="#/search"] svg').outerHTML}<input type="search" enterkeyhint="search" aria-label="搜索" placeholder="搜索主题、品项" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(q)}"></label>
+    <div class="results"></div>`;
+  const input = $('.searchbar input', app);
+  if (back && q === found.q && found.view) showFound();
+  else if (q) lookFor(q);
+  if (!back) input.focus({ preventScroll: true });
+  let typing = 0;
+  const go = () => {
+    const now = input.value.trim();
+    if (now === found.q && found.view) return;
+    at = now ? `#/search/${encodeURIComponent(now)}` : '#/search';
+    backTo = at;
+    history.replaceState(null, '', at);
+    lookFor(now);
+  };
+  input.oninput = e => {
+    clearTimeout(typing);
+    if (!e.isComposing) typing = setTimeout(go, 250);
+  };
+  input.addEventListener('compositionend', () => { typing = setTimeout(go, 250); });
+  input.onkeydown = e => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    clearTimeout(typing);
+    go();
+    if (matchMedia('(pointer: coarse)').matches) input.blur(); // the keyboard covers what was found
+  };
+}
+
+async function lookFor(q) {
+  const n = ++asked;
+  Object.assign(found, { q, view: null, drawn: BATCH });
+  if (!q) { $('.results', app).innerHTML = ''; return; }
+  try {
+    const view = await getJSON(`/api/search?q=${encodeURIComponent(q)}`);
+    if (n !== asked || !at.startsWith('#/search')) return;
+    found.view = view;
+    showFound();
+  } catch {
+    if (n === asked && at.startsWith('#/search')) $('.results', app).innerHTML = '<p class="empty">搜索失败</p>';
+  }
+}
+
+function showFound() {
+  ahead?.disconnect();
+  const { works } = found.view;
+  const watchOf = new Map(state.themes.map(t => [t.id, t.watchId]));
+  const themes = found.view.themes.filter(t => !state.watch || t.watchId === state.watch);
+  const items = found.view.items.filter(it => !state.watch || watchOf.get(it.themeId) === state.watch);
+  const el = $('.results', app);
+  if (!themes.length && !items.length) { el.innerHTML = '<p class="empty">暂无结果</p>'; return; }
+  const lists = { themes, items };
+  const part = lists[found.part]?.length ? found.part : themes.length ? 'themes' : 'items';
+  const mark = it => itemMarks(it.themeId, it, it.favorite);
+  const draw = part === 'themes'
+    ? (a, b) => themes.slice(a, b).map(t => card(t, state.watch ? '' : works[t.watchId])).join('')
+    : (a, b) => itemRows(items, a, b, themeLink, mark);
+  el.innerHTML = `<div class="phases">${[['themes', '主题'], ['items', '品项']].map(([k, label]) =>
+    `<button type="button" data-part="${k}" aria-pressed="${k === part}"${lists[k].length ? '' : ' disabled'}>${label}<span class="n">${lists[k].length}</span></button>`).join('')}</div>
+    ${part === 'themes' ? `<div class="grid">${draw(0, found.drawn)}</div>` : itemTable(items, '主题', themeLink, mark, 0, found.drawn)}`;
+  showBought();
+  grow($('.grid, .items tbody', el), lists[part].length, (a, b) => draw(a, b), n => { found.drawn = n; showBought(); });
+  app.onclick = e => {
+    const b = e.target.closest('[data-part]');
+    if (!b) return void openItem(e, items);
+    Object.assign(found, { part: b.dataset.part, drawn: BATCH });
+    showFound();
+  };
+}
+
+// --- calendar ---
+
+new ResizeObserver(([e]) => document.documentElement.style.setProperty('--bar', `${e.target.offsetHeight}px`)).observe($('.topbar'));
+const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+const calendar = { day: '', favorites: false };
+const dayText = d => d.toISOString().slice(0, 10);
+
+function renderCalendar() {
+  document.title = '日历 · 谷子';
+  const now = today();
+  const day = calendar.day ||= now;
+  const month = day.slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const starts = {}, ends = {};
+  for (const t of visibleThemes()) {
+    if (calendar.favorites && !t.favorite) continue;
+    if (t.starts) (starts[t.starts] ||= []).push(t);
+    if (t.ends) (ends[t.ends] ||= []).push(t);
+  }
+  const first = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
+  const cells = Array.from({ length: new Date(Date.UTC(y, m, 0)).getUTCDate() }, (_, i) => {
+    const d = `${month}-${String(i + 1).padStart(2, '0')}`;
+    const count = (list, kind, word) => list ? `<span class="${kind}"><b>${word} </b>${list.length}</span>` : '';
+    return `<button type="button" data-day="${d}" class="${d === now ? 'today' : ''}" aria-pressed="${d === day}"${i ? '' : ` style="grid-column:${first + 1}"`}>
+      <span class="d">${i + 1}</span>${count(starts[d], 'starts', '开始')}${count(ends[d], 'ends', '截止')}</button>`;
+  });
+  const works = Object.fromEntries(state.watches.map(w => [w.id, watchName(w)]));
+  const part = (list, kind, word) => list ? `<h3><span class="mark ${kind}">${word}</span></h3>
+    <div class="grid">${list.map(t => card(t, state.watch ? '' : works[t.watchId])).join('')}</div>` : '';
+  // The day chosen, and those of the month after it.
+  const rest = Object.keys({ ...starts, ...ends }).filter(d => d > day && d.startsWith(month)).sort();
+  const days = [day, ...rest].map(d => `<section class="section">
+    <h2>${fmtDate(d)}<span class="n">周${WEEK[(new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7]}</span><span class="n">${(starts[d]?.length || 0) + (ends[d]?.length || 0)} 个</span></h2>
+    ${part(starts[d], 'starts', '开始')}${part(ends[d], 'ends', '截止')}</section>`);
+  const all = by => Object.keys(by).reduce((n, d) => n + (d.startsWith(month) ? by[d].length : 0), 0);
+  app.innerHTML = `
+    <a class="back" href="#/">${backIcon}返回</a>
+    <div class="calendar">
+      <section class="panel month">
+        <header>
+          <button class="icon-btn" type="button" data-turn="-1" aria-label="上个月">${backIcon}</button>
+          <h1>${month.replace('-', '.')}</h1>
+          <button class="icon-btn next" type="button" data-turn="1" aria-label="下个月">${backIcon}</button>
+          <button class="chip" type="button" data-day="${now}"${day === now ? ' disabled' : ''}>今天</button>
+          <button class="chip only" type="button" data-only aria-pressed="${calendar.favorites}">${starIcon}收藏</button>
+        </header>
+        <div class="days">${WEEK.map(w => `<span class="w">${w}</span>`).join('')}${cells.join('')}</div>
+        <footer><span class="mark starts">开始 ${all(starts)}</span><span class="mark ends">截止 ${all(ends)}</span></footer>
+      </section>
+      <div class="agenda">${days.join('')}</div>
+    </div>`;
+  app.onclick = e => {
+    const b = e.target.closest('[data-day], [data-turn], [data-only]');
+    if (!b) return;
+    if (b.dataset.day) calendar.day = b.dataset.day;
+    else if (b.dataset.turn) {
+      const d = dayText(new Date(Date.UTC(y, m - 1 + +b.dataset.turn, 1)));
+      calendar.day = now.startsWith(d.slice(0, 7)) ? now : d;
+    } else calendar.favorites = !calendar.favorites;
+    at = backTo = `#/calendar/${calendar.day}`;
+    history.replaceState(null, '', at);
+    renderCalendar();
+    $(b.dataset.turn ? `[data-turn="${b.dataset.turn}"]` : b.dataset.day ? `.days [data-day="${b.dataset.day}"]` : '[data-only]', app)?.focus({ preventScroll: true });
+  };
+}
+
+// itemTable lists items. The last column but the marks is up to the page.
+function itemTable(items, last, cell, mark, from = 0, to = items.length) {
   return `<table class="items">
-    <thead><tr><th>图片</th><th>品项</th><th>中文</th><th>价格</th><th>${last}</th><th aria-label="收藏"></th></tr></thead>
-    <tbody>${items.map((it, i) => {
-      const imgs = it.images || [];
-      const ph = imgs.length
-        ? `<div class="ph" data-item="${i}"><img src="${thumb('mini', imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
-        : '<div class="ph none"></div>';
-      return `<tr>
-        <td class="img">${ph}</td>
-        <td class="name">${esc(it.name)}</td>
-        <td class="zh">${esc(it.nameZh)}</td>
-        <td class="price">${esc(it.price)}</td>
-        <td class="spec">${cell(it)}</td>
-        <td class="mark">${mark(it)}</td>
-      </tr>`;
-    }).join('')}</tbody>
+    <thead><tr><th>图片</th><th>品项</th><th>中文</th><th>价格</th><th>${last}</th><th aria-label="收藏和购买"></th></tr></thead>
+    <tbody>${itemRows(items, from, to, cell, mark)}</tbody>
   </table>`;
+}
+
+function itemRows(items, from, to, cell, mark) {
+  return items.slice(from, to).map((it, i) => {
+    const imgs = it.images || [];
+    const ph = imgs.length
+      ? `<div class="ph" data-item="${from + i}"><img src="${thumb('mini', imgs[0])}" alt="" loading="lazy">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ''}</div>`
+      : '<div class="ph none"></div>';
+    return `<tr>
+      <td class="img">${ph}</td>
+      <td class="name">${esc(it.name)}</td>
+      <td class="zh">${esc(it.nameZh)}</td>
+      <td class="price">${it.amount ?? `${esc(it.price)}<span class="bought" data-of="${it.themeId ?? ''}" data-name="${esc(it.name)}"></span>`}</td>
+      <td class="spec">${cell(it)}</td>
+      <td class="mark"><div class="marks">${mark(it)}</div></td>
+    </tr>`;
+  }).join('');
 }
 
 // openItem shows the pictures of the item clicked, if one was.
@@ -439,12 +775,13 @@ async function renderTheme(id) {
     </section>
     <section class="section">
       <h2>品项<span class="n">${items.length} 件</span></h2>
-      ${items.length ? itemTable(items, '规格', spec, it => favButton(t.id, marked.has(it.name), it.name)) : '<p class="empty">暂无品项</p>'}
+      ${items.length ? itemTable(items, '规格', spec, it => itemMarks(t.id, it, marked.has(it.name))) : '<p class="empty">暂无品项</p>'}
     </section>
     ${gallery.length ? `<section class="section">
       <h2>图片<span class="n">${gallery.length} 张</span></h2>
       <div class="gallery">${gallery.map((f, i) => `<button type="button" data-gallery="${i}"><img src="${thumb('tile', f)}" alt="" loading="lazy"></button>`).join('')}</div>
     </section>` : ''}`;
+  showBought();
 
   app.onclick = e => {
     if (openItem(e, items)) return;
@@ -478,6 +815,7 @@ async function renderSettings() {
   const s = await getJSON('/api/settings');
   if (location.hash !== '#/settings') return;
   const hours = HOURS.includes(s.intervalHours) ? HOURS : [...HOURS, s.intervalHours].sort((a, b) => a - b);
+  const days = [...new Set([0, 1, 3, 7, s.ntfy.remindDays])].sort((a, b) => a - b);
   const field = (name, label, value, attrs = '') =>
     `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value)}" autocomplete="off" autocapitalize="off" spellcheck="false" ${attrs}></label>`;
   app.innerHTML = `
@@ -494,6 +832,8 @@ async function renderSettings() {
         ${field('server', '服务器', s.ntfy.server, 'type="url" inputmode="url"')}
         ${field('topic', '主题', s.ntfy.topic)}
         ${field('token', '令牌', '', `type="password" placeholder="${s.ntfy.hasToken ? '已设置' : ''}"`)}
+        <label class="field"><span>截止提醒</span><select name="remindDays">${days.map(d =>
+          `<option value="${d}"${d === s.ntfy.remindDays ? ' selected' : ''}>${d ? `提前 ${d} 天` : '关闭'}</option>`).join('')}</select></label>
         ${field('siteUrl', '跳转网址', s.ntfy.siteUrl, 'type="url" inputmode="url" placeholder="https://guzi.example.com"')}
         <div class="actions">
           <button class="btn primary" type="submit">保存</button>
@@ -531,7 +871,7 @@ async function renderSettings() {
   };
   const ntfy = clear => {
     const f = $('#ntfy').elements;
-    const v = { server: f.server.value, topic: f.topic.value, siteUrl: f.siteUrl.value };
+    const v = { server: f.server.value, topic: f.topic.value, siteUrl: f.siteUrl.value, remindDays: +f.remindDays.value };
     if (clear) v.token = '';
     else if (f.token.value) v.token = f.token.value;
     return v;
@@ -626,7 +966,7 @@ document.addEventListener('keydown', e => {
 // --- routing ---
 
 let listScroll = 0;
-let favScroll = 0;
+const scrolls = {}; // of the other pages a theme is opened from
 let backTo = '#/'; // the page a theme was opened from
 let at = '';
 
@@ -645,16 +985,24 @@ function toTop() {
 
 function route() {
   closeLightbox();
+  if (buy.open) buy.close();
+  ahead?.disconnect();
   app.onclick = app.onchange = app.onsubmit = null;
   const m = location.hash.match(/^#\/t\/(\d+)/);
   const fromTheme = at.startsWith('#/t/');
   at = location.hash;
-  if (!m) backTo = at === '#/favorites' ? at : '#/';
+  const page = pageOf(at);
+  if (!m) backTo = page ? at : '#/';
   if (m) {
     renderTheme(m[1]).then(toTop);
-  } else if (at === '#/favorites') {
-    const y = fromTheme ? favScroll : 0;
-    renderFavorites().then(() => y ? window.scrollTo(0, y) : toTop());
+  } else if (page) {
+    const y = fromTheme ? scrolls[page] || 0 : 0;
+    const rest = decodeURIComponent(at.split('/').slice(2).join('/'));
+    if (page === 'calendar' && /^\d{4}-\d\d-\d\d$/.test(rest) && !isNaN(Date.parse(rest))) calendar.day = rest;
+    Promise.resolve({
+      favorites: renderFavorites, purchases: renderPurchases, calendar: renderCalendar,
+      search: () => renderSearch(rest, fromTheme),
+    }[page]()).then(() => y ? window.scrollTo(0, y) : toTop());
   } else if (at === '#/settings') {
     renderSettings().then(toTop);
   } else {
@@ -662,10 +1010,19 @@ function route() {
     window.scrollTo(0, listScroll);
   }
 }
+const pageOf = hash => hash.match(/^#\/(favorites|purchases|search|calendar)(?=\/|$)/)?.[1];
 window.addEventListener('hashchange', route);
+// A phone brings up its keyboard only for a field focused within the tap.
+document.addEventListener('click', e => {
+  if (!e.target.closest('a[href="#/search"]') || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  if (pageOf(at) === 'search') return $('.searchbar input', app).select();
+  history.pushState(null, '', '#/search');
+  route();
+});
 window.addEventListener('scroll', () => {
   if (onList()) listScroll = window.scrollY;
-  else if (location.hash === '#/favorites') favScroll = window.scrollY;
+  else if (pageOf(location.hash)) scrolls[pageOf(location.hash)] = window.scrollY;
 }, { passive: true });
 
 async function loadWatches() {
@@ -684,7 +1041,7 @@ async function init() {
   state.lastVisit = prev;
   localSet('guzi.lastVisit', String(Math.floor(Date.now() / 1000)));
 
-  const [, , st] = await Promise.all([loadWatches(), loadThemes(), getJSON('/api/status')]);
+  const [, , st] = await Promise.all([loadWatches(), loadThemes(), getJSON('/api/status'), loadPurchases()]);
   setSync(st);
   if (st.running) polling = setTimeout(pollStatus, 2000);
   route();

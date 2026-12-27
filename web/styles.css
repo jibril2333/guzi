@@ -122,7 +122,7 @@ main {
 }
 
 /* The front page fills the window with cards; a page of text does not. */
-main:has(> .phases), main:has(> .favorites) { max-width: none; }
+main:has(> .phases, > .favorites, > .results, > .calendar) { max-width: none; }
 
 /* --- phase tabs, kind filter --- */
 .phases { display: flex; gap: 22px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
@@ -138,7 +138,7 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
    their row and it is in the top bar. */
 .pages { gap: 4px; }
 .phases .pages { display: flex; align-self: center; }
-/* The way to leave out what was seen, at the far end from the tabs. */
+/* What to do about the themes seen, at the far end from the tabs. */
 .phases .hide {
   display: inline-flex; align-items: center; align-self: center; margin: 0 0 0 auto; padding: 0 13px 0 10px;
   min-height: 32px; border: 1px solid var(--line); color: var(--ink-2); font-size: 13px;
@@ -147,6 +147,22 @@ main:has(> .phases), main:has(> .favorites) { max-width: none; }
 .phases .hide .label { margin-left: 6px; }
 .phases .hide .n { color: inherit; opacity: .6; }
 .hide circle, .eye circle { fill: currentColor; }
+.phases .seen-more { display: none; }
+.seen-tools { display: contents; }
+.phases [data-all-seen] { margin-left: -12px; }
+/* Where the row is too narrow for both, they are a menu. */
+@media (max-width: 1080px) {
+  .phases .seen-more { display: inline-flex; }
+  .seen-tools { display: none; }
+  .seen-tools:popover-open {
+    position: fixed; inset: auto; display: grid; width: max-content; margin: 0; padding: 6px;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lift);
+  }
+  .phases .seen-tools .hide { margin: 0; padding: 0 14px 0 10px; min-height: 40px; border: 0; border-radius: 9px; background: none; color: var(--ink); font-size: 14px; }
+  .phases .seen-tools .hide:hover { background: var(--surface-2); }
+  .phases .seen-tools .hide[aria-pressed="true"] { color: var(--accent); }
+  .phases .seen-tools .n { margin-left: auto; padding-left: 14px; }
+}
 .topbar .pages { display: none; }
 @media (hover: none), (max-width: 760px) {
   .phases .pages { display: none; }
@@ -258,7 +274,7 @@ main > .grid .seen .card { opacity: .45; }
   .cell:not(:hover) :is(.fav, .eye):not([aria-pressed="true"], :focus-visible) { opacity: 0; }
 }
 .tags .marks { display: flex; gap: 10px; margin: -6px 0 -6px auto; }
-.items td.mark { width: 48px; padding-left: 0; text-align: right; }
+.items td.mark { width: 48px; padding-left: 0; text-align: right; white-space: nowrap; }
 .items td.spec a:hover { color: var(--accent); }
 .favorites h1 { font: 600 24px/1.45 var(--serif); letter-spacing: .01em; }
 .favorites .section { margin-top: 20px; }
@@ -326,6 +342,8 @@ main > .grid .seen .card { opacity: .45; }
 .items td.name { font-family: var(--serif); font-size: 14px; min-width: 180px; }
 .items td.zh { color: var(--ink-2); min-width: 150px; }
 .items td.price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* From many sources, some prices are whole sentences. */
+:is(.favorites, .results) .items td.price { white-space: normal; min-width: 130px; }
 .items td.spec { color: var(--ink-3); font-size: 12px; min-width: 140px; }
 .items td.spec span + span::before { content: " / "; }
 
@@ -376,6 +394,108 @@ main > .grid .seen .card { opacity: .45; }
 .switch input:checked::after { transform: translateX(16px); }
 .settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* --- purchases --- */
+.bag {
+  position: relative; display: inline-grid; place-items: center; flex: none;
+  width: 34px; height: 34px; border-radius: 50%; color: var(--ink-3); transition: color .15s;
+}
+.bag:hover { color: var(--ink); }
+.bag[aria-pressed="true"] { color: var(--accent); }
+.bag[aria-pressed="true"] path:first-child { fill: color-mix(in srgb, currentColor 22%, transparent); }
+.items td.mark .marks { display: inline-flex; gap: 4px; }
+.state {
+  display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6;
+  color: var(--k-prize); background: var(--k-prize-bg);
+}
+.state.ordered { color: var(--k-official); background: var(--k-official-bg); }
+.state.arrived { color: var(--k-collab); background: var(--k-collab-bg); }
+.items .bought .state { margin-left: 10px; }
+.items .amount { white-space: nowrap; }
+.items .on { display: block; color: var(--ink-3); font-size: 12px; }
+.twins { display: flex; align-items: baseline; gap: 20px; }
+.twins a { color: var(--ink-3); }
+.twins a:hover { color: var(--ink); }
+.spent table { width: 100%; max-width: 620px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.spent th, .spent td { padding: 5px 0; font-weight: 400; text-align: right; white-space: nowrap; color: var(--ink-2); }
+.spent th { text-align: left; }
+.spent .bar { width: 100%; padding-inline: 16px; }
+.spent .bar i { display: block; min-width: 3px; height: 10px; border-radius: 3px; background: var(--accent); }
+.spent .sum { padding-left: 18px; color: var(--ink); font-weight: 600; }
+
+.buy {
+  width: min(420px, calc(100vw - 32px)); margin: auto; padding: 20px; border: 0; border-radius: calc(var(--radius) + 4px);
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lift);
+}
+.buy::backdrop { background: rgba(10, 10, 16, .5); }
+.buy h2 { font: 600 17px/1.45 var(--serif); overflow-wrap: anywhere; }
+.buy .zh { margin-top: 2px; color: var(--ink-2); font-size: 13px; }
+.buy .segments { margin: 14px 0 8px; }
+.buy .day[hidden] { display: none; }
+/* Safari draws a date as wide as it likes, and centred, unless told otherwise. */
+.buy .day input { appearance: none; -webkit-appearance: none; min-width: 0; }
+.buy .day input::-webkit-date-and-time-value { text-align: left; }
+.buy .drop { margin-left: auto; color: var(--new); }
+.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; border-radius: 12px; background: var(--surface-2); }
+.segments input { position: absolute; opacity: 0; pointer-events: none; }
+.segments span { display: grid; place-items: center; min-height: 34px; border-radius: 9px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
+.segments :checked + span { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .16); }
+@media (prefers-color-scheme: dark) { .segments :checked + span { background: #464657; } }
+.segments :focus-visible + span { outline: 2px solid var(--accent); }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 40; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 32px); min-height: 44px; padding: 4px 6px 4px 18px;
+  border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 13px; box-shadow: var(--shadow-lift);
+}
+.toast[hidden] { display: none; }
+.toast span { padding-right: 12px; }
+.toast button { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 18%, transparent); font-weight: 600; }
+
+/* --- search --- */
+.searchbar {
+  display: flex; align-items: center; gap: 10px; max-width: 560px; margin-bottom: 18px; padding: 0 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink-3);
+}
+.searchbar:focus-within { border-color: var(--accent); }
+.searchbar svg { flex: none; }
+.searchbar input { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 16px; }
+.results .phases { justify-content: flex-start; gap: 22px; }
+.phases button:disabled { cursor: default; opacity: .5; }
+
+/* --- calendar --- */
+.calendar { display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.month { padding: 14px; }
+/* --bar is the height of the top bar, which grows with the watches. */
+@media (min-width: 861px) and (min-height: 660px) { .month { position: sticky; top: calc(var(--bar, 84px) + 16px); } }
+.month header { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.month h1 { min-width: 78px; text-align: center; font: 600 17px/1 var(--sans); font-variant-numeric: tabular-nums; }
+.month .next svg { transform: scaleX(-1); }
+.month .chip:disabled { cursor: default; opacity: .5; }
+.month header .chip:not(.only) { margin-left: 4px; }
+.month .only { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-left: 9px; }
+.month .only svg { width: 15px; height: 15px; }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.days .w { padding: 4px 0; text-align: center; color: var(--ink-3); font-size: 12px; }
+.days button {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 62px; padding: 5px 0;
+  border-radius: 10px; font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums;
+}
+.days button:hover { background: var(--surface-2); }
+.days .d { display: grid; place-items: center; min-width: 24px; height: 22px; border-radius: 999px; font-size: 14px; }
+.days .today .d { color: var(--new); font-weight: 700; }
+.days button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.days b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.days .starts, .days .ends { min-width: 26px; padding: 0 5px; border-radius: 5px; text-align: center; font-weight: 600; }
+.starts { color: var(--k-collab); background: var(--k-collab-bg); }
+.ends { color: var(--k-kuji); background: var(--k-kuji-bg); }
+.days button[aria-pressed="true"] :is(.starts, .ends) { background: var(--surface); }
+.month footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.mark.starts, .mark.ends { padding: 1px 10px; border-radius: 6px; font: 600 12px/1.8 var(--sans); font-variant-numeric: tabular-nums; }
+.agenda { min-width: 0; }
+.agenda .section:first-child { margin-top: 0; }
+.agenda .section h2 { margin-bottom: 0; font: 600 18px/1.4 var(--sans); font-variant-numeric: tabular-nums; }
+.agenda h3 { margin: 10px 0; font-weight: 400; }
+
 /* --- lightbox --- */
 .lightbox {
   position: fixed; inset: 0; z-index: 50; display: grid;
@@ -416,13 +536,20 @@ main > .grid .seen .card { opacity: .45; }
   .items td.img { grid-area: 1 / 1 / span 4; width: auto; }
   .items td.mark { grid-area: 1 / 3 / span 4; width: auto; margin: -6px -6px 0 0; }
   .items td:empty { display: none; }
+  .items td.mark .marks { flex-direction: column; }
+  .items .bought .state { margin-left: 8px; }
+  .items .on { display: inline; margin-left: 8px; }
   .lightbox { grid-template-columns: 44px 1fr 44px; }
+}
+
+@media (max-width: 860px) {
+  .calendar { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
 
 /* Beside the tabs there is no room for words. */
 @media (max-width: 480px) {
-  .phases .hide { width: 34px; min-height: 34px; padding: 0; justify-content: center; }
-  .phases .hide .label, .phases .hide .n { display: none; }
+  .phases .seen-more { width: 34px; min-height: 34px; padding: 0; justify-content: center; }
+  .phases .seen-more .n { display: none; }
 }
 
 /* --- touch: every control takes a 44px finger --- */
@@ -430,13 +557,14 @@ main > .grid .seen .card { opacity: .45; }
   .icon-btn { width: 44px; height: 44px; }
   .sync, .pages { gap: 0; }
   .sync { margin-right: -8px; }
-  .fav::after, .eye::after { content: ""; position: absolute; inset: -5px; }
+  .fav::after, .eye::after, .bag::after { content: ""; position: absolute; inset: -5px; }
   /* The row grows around the chips, or its scrolling would cut their reach. */
   .watches, .filters { padding-block: 6px; margin-block: -6px; }
   .filters { margin-bottom: 12px; }
   .chip { position: relative; }
   .chip::after { content: ""; position: absolute; inset: -6px 0; }
-  .phases button, .back, .btn { min-height: 44px; }
+  .phases button, .phases .seen-tools .hide, .back, .btn, .segments span, .twins a, .toast button { min-height: 44px; }
+  .items td.mark .marks { gap: 10px; }
   .items td.spec a { display: inline-block; padding-block: 6px; }
   .facts .links { gap: 10px; }
   .facts .links a { min-height: 44px; padding: 1px 14px; font-size: 13px; }
@@ -458,5 +586,5 @@ main > .grid .seen .card { opacity: .45; }
 /* iOS has no Chinese serif: characters missing from the Japanese one would
    turn sans in the middle of a word. */
 @supports (-webkit-touch-callout: none) {
-  .favorites h1, .section h2, .panel h2 { font-family: var(--sans); }
+  .favorites h1, .section h2, .panel h2, .buy h2 { font-family: var(--sans); }
 }

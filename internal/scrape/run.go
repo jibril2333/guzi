@@ -399,6 +399,9 @@ func (r *Runner) markSeeded(ctx context.Context) {
 	}
 }
 
+// KindLabel names a kind of theme as the site does.
+func KindLabel(kind string) string { return cmp.Or(kindLabels[kind], kindLabels["goods"]) }
+
 var kindLabels = map[string]string{
 	"official": "官方周边",
 	"popup":    "快闪店",

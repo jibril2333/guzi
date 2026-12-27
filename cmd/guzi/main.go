@@ -109,6 +109,7 @@ func main() {
 	}
 	log.Printf("guzi %s listening on http://%s", version, addr)
 	go schedule(ctx, st, runner, changed)
+	go runner.KeepReminding(ctx)
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

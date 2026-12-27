@@ -62,12 +62,19 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("ntfy: %d %s", rec.Code, rec.Body)
 	}
 	// The token is kept when it is not given again.
+	if v := st.Settings(ctx); v.RemindDays != 3 {
+		t.Errorf("remind days = %d by default", v.RemindDays)
+	}
+	send(h, "PUT", "/api/settings", `{"ntfy":{"server":"https://n.example.com","topic":"goods","remindDays":0}}`)
 	send(h, "PUT", "/api/settings", `{"ntfy":{"server":"https://n.example.com","topic":"other","siteUrl":""}}`)
+	if v := st.Settings(ctx); v.RemindDays != 0 {
+		t.Errorf("remind days = %d; a change without them does not touch them", v.RemindDays)
+	}
 	got := st.Settings(ctx)
 	if got.IntervalHours != 12 || got.Ntfy != (store.Ntfy{Server: "https://n.example.com", Topic: "other", Token: "tk_secret"}) || got.SiteURL != "" {
 		t.Errorf("stored = %+v", got)
 	}
-	if *changed != 3 {
+	if *changed != 4 {
 		t.Errorf("changed %d times", *changed)
 	}
 	send(h, "PUT", "/api/settings", `{"ntfy":{"server":"https://n.example.com","topic":"other","token":""}}`)
@@ -84,6 +91,7 @@ func TestSettingsRefused(t *testing.T) {
 		`{"intervalHours":0}`,
 		`{"ntfy":{"server":"n.example.com","topic":"goods"}}`,
 		`{"ntfy":{"server":"https://n.example.com","topic":"a b"}}`,
+		`{"ntfy":{"server":"https://n.example.com","topic":"goods","remindDays":31}}`,
 		`{"ntfy":{"server":"https://n.example.com","topic":"goods","siteUrl":"javascript:alert(1)"}}`,
 		`{"ntfy":{"server":"https://elsewhere.example.com","topic":"goods"}}`, // would hand over the token
 		`not json`,

@@ -67,6 +67,28 @@ CREATE TABLE IF NOT EXISTS seen (
   created_at INTEGER NOT NULL
 );
 
+-- An item to be bought or bought, by its name in the theme. As with favorites, a
+-- copy of the item is kept in data.
+CREATE TABLE IF NOT EXISTS purchases (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  theme_id   INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+  item       TEXT NOT NULL,
+  state      TEXT NOT NULL,                -- want, ordered or arrived
+  yen        INTEGER,                      -- price of one; NULL when not known
+  count      INTEGER NOT NULL DEFAULT 1,
+  day        TEXT NOT NULL DEFAULT '',     -- YYYY-MM-DD it was ordered; '' while wanted
+  data       TEXT NOT NULL,                -- JSON of the item
+  created_at INTEGER NOT NULL,
+  UNIQUE (theme_id, item)
+);
+
+-- Themes whose end was announced ahead, with the last day it was told for: when
+-- that day is put off, the new one is told as well.
+CREATE TABLE IF NOT EXISTS reminders (
+  theme_id INTEGER PRIMARY KEY REFERENCES themes(id) ON DELETE CASCADE,
+  ends     TEXT NOT NULL
+);
+
 -- Remote image URL -> local file. Announcement pages are taken down once a
 -- campaign ends, so every image is kept locally the first time it is seen.
 CREATE TABLE IF NOT EXISTS images (

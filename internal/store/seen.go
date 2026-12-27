@@ -21,6 +21,18 @@ INSERT OR IGNORE INTO seen (theme_id, created_at) SELECT id, ? FROM themes WHERE
 	return s.DB.QueryRowContext(ctx, `SELECT theme_id FROM seen WHERE theme_id = ?`, themeID).Scan(&id)
 }
 
+// SetAllSeen marks several themes at once, or takes their marks away. Those that
+// are gone are passed over.
+func (s *Store) SetAllSeen(ctx context.Context, themeIDs []int64, on bool) error {
+	q, args := `DELETE FROM seen WHERE theme_id IN (SELECT value FROM json_each(?))`, []any{mustJSON(themeIDs)}
+	if on {
+		q = `INSERT OR IGNORE INTO seen (theme_id, created_at) SELECT id, ?2 FROM themes WHERE id IN (SELECT value FROM json_each(?1))`
+		args = append(args, time.Now().Unix())
+	}
+	_, err := s.DB.ExecContext(ctx, q, args...)
+	return err
+}
+
 // SeenThemes returns the IDs of the themes marked as seen.
 func (s *Store) SeenThemes(ctx context.Context) (map[int64]bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT theme_id FROM seen`)

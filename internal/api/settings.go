@@ -28,6 +28,8 @@ type ntfyView struct {
 	Topic    string `json:"topic"`
 	HasToken bool   `json:"hasToken"`
 	SiteURL  string `json:"siteUrl"`
+	// RemindDays is not ntfy's, but of use only with it.
+	RemindDays int `json:"remindDays"`
 }
 
 type watchView struct {
@@ -49,6 +51,8 @@ type ntfyChange struct {
 	Topic   string  `json:"topic"`
 	Token   *string `json:"token"` // left out: the stored one stays
 	SiteURL string  `json:"siteUrl"`
+	// RemindDays left out stays as it is, as with the token.
+	RemindDays *int `json:"remindDays"`
 }
 
 var topicRe = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
@@ -67,7 +71,7 @@ func (s *Server) writeSettings(w http.ResponseWriter, ctx context.Context) {
 	paused := v.PausedSet()
 	out := settingsView{
 		IntervalHours: v.IntervalHours,
-		Ntfy:          ntfyView{Server: v.Ntfy.Server, Topic: v.Ntfy.Topic, HasToken: v.Ntfy.Token != "", SiteURL: v.SiteURL},
+		Ntfy:          ntfyView{Server: v.Ntfy.Server, Topic: v.Ntfy.Topic, HasToken: v.Ntfy.Token != "", SiteURL: v.SiteURL, RemindDays: v.RemindDays},
 		Watches:       make([]watchView, 0, len(ws)),
 	}
 	for _, x := range ws {
@@ -176,12 +180,18 @@ func (c ntfyChange) apply(v *store.Settings) string {
 	if topic != "" && !topicRe.MatchString(topic) {
 		return "主题只能包含字母、数字、- 和 _"
 	}
+	if c.RemindDays != nil && (*c.RemindDays < 0 || *c.RemindDays > 30) {
+		return "截止提醒应为 0–30 天"
+	}
 	if c.Token != nil {
 		v.Ntfy.Token = strings.TrimSpace(*c.Token)
 	} else if v.Ntfy.Token != "" && server != v.Ntfy.Server {
 		return "更换服务器时需重新填写令牌" // never hand the stored one to another server
 	}
 	v.Ntfy.Server, v.Ntfy.Topic, v.SiteURL = server, topic, site
+	if c.RemindDays != nil {
+		v.RemindDays = *c.RemindDays
+	}
 	return ""
 }
 

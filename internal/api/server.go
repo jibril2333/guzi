@@ -46,6 +46,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/favorites", s.favorites)
 	mux.HandleFunc("PUT /api/favorites", s.setFavorite)
 	mux.HandleFunc("PUT /api/seen", s.setSeen)
+	mux.HandleFunc("GET /api/purchases", s.purchases)
+	mux.HandleFunc("PUT /api/purchases", s.setPurchase)
+	mux.HandleFunc("GET /api/search", s.search)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("PUT /api/settings", s.changeSettings)
 	mux.HandleFunc("POST /api/settings/test", s.testNotification)
@@ -195,9 +198,11 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		Favorite bool   `json:"favorite"`
 		Seen     bool   `json:"seen"`
 		// FavoriteItems holds the names of the items marked.
-		FavoriteItems []string     `json:"favoriteItems"`
-		Watch         *store.Watch `json:"watch"`
-	}{Theme: t, Favorite: slices.Contains(ids, id), Seen: seen[id], FavoriteItems: []string{}}
+		FavoriteItems []string `json:"favoriteItems"`
+		// Items stand in for those of the theme, with the price read out.
+		Items []pricedItem `json:"items,omitempty"`
+		Watch *store.Watch `json:"watch"`
+	}{Theme: t, Favorite: slices.Contains(ids, id), Seen: seen[id], FavoriteItems: []string{}, Items: priced(t.Items)}
 	ws, err := s.Store.ListWatches(r.Context())
 	if err != nil {
 		httpError(w, err)

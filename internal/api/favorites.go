@@ -10,8 +10,8 @@ import (
 )
 
 type favoritesView struct {
-	Themes []card               `json:"themes"`
-	Items  []store.FavoriteItem `json:"items"`
+	Themes []card      `json:"themes"`
+	Items  []foundItem `json:"items"`
 	// Works holds the names of all watches by ID, those not followed included.
 	Works map[string]string `json:"works"`
 }
@@ -54,9 +54,14 @@ func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
 	for _, x := range ws {
 		out.Works[x.ID] = cmp.Or(x.NameZh, x.Name)
 	}
-	if out.Items, err = s.Store.FavoriteItems(ctx, 0); err != nil {
+	items, err := s.Store.FavoriteItems(ctx, 0)
+	if err != nil {
 		httpError(w, err)
 		return
+	}
+	out.Items = make([]foundItem, 0, len(items))
+	for _, it := range items {
+		out.Items = append(out.Items, foundItem{priced([]store.Item{it.Item})[0], it.ThemeID, it.ThemeTitle, true})
 	}
 	writeJSON(w, out)
 }
