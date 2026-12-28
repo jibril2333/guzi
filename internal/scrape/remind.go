@@ -43,9 +43,7 @@ func (r *Runner) Remind(ctx context.Context, now time.Time) error {
 			continue
 		}
 		m := reminder(names[t.WatchID], t, ends, left)
-		if set.SiteURL != "" {
-			m.URL = fmt.Sprintf("%s/#/t/%d", set.SiteURL, t.ID)
-		}
+		m.URL, m.Web = r.Store.Links(ctx, now, fmt.Sprintf("t/%d", t.ID))
 		if err := ntfy.Send(ctx, m); err != nil {
 			return err // tried again the next time
 		}

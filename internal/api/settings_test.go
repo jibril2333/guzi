@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/rei/guzi/internal/store"
 )
@@ -138,7 +140,7 @@ func TestPausedWatch(t *testing.T) {
 }
 
 func TestTestNotification(t *testing.T) {
-	_, h, _ := settingsServer(t)
+	st, h, _ := settingsServer(t)
 	var auth, body string
 	ntfy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -148,6 +150,25 @@ func TestTestNotification(t *testing.T) {
 	rec := send(h, "POST", "/api/settings/test", `{"server":"`+ntfy.URL+`","topic":"goods","token":"tk","siteUrl":"https://guzi.example.com"}`)
 	if rec.Code != http.StatusNoContent || auth != "Bearer tk" || !strings.Contains(body, `"title":"谷子 · 测试通知"`) || !strings.Contains(body, `"click":"https://guzi.example.com"`) {
 		t.Errorf("status %d, auth %q, body %q", rec.Code, auth, body)
+	}
+	for _, c := range []struct {
+		name, body string
+		code       int
+	}{
+		{"no JSON", "", http.StatusBadRequest},
+		{"far ahead", `{"until":99999999999}`, http.StatusBadRequest},
+		{"good", fmt.Sprintf(`{"until":%d}`, time.Now().Add(time.Hour).Unix()), http.StatusNoContent},
+	} {
+		if rec := send(h, "PUT", "/api/app", c.body); rec.Code != c.code {
+			t.Errorf("app, %s: status %d, want %d", c.name, rec.Code, c.code)
+		}
+	}
+	if link, web := st.Links(t.Context(), time.Now(), "t/7"); link != "guzi://t/7" || web != "" {
+		t.Errorf("with the app: %q, %q", link, web)
+	}
+	send(h, "POST", "/api/settings/test", `{"server":"`+ntfy.URL+`","topic":"goods","siteUrl":"https://guzi.example.com"}`)
+	if !strings.Contains(body, `"click":"guzi://"`) || !strings.Contains(body, `"url":"https://guzi.example.com"`) {
+		t.Errorf("with the app: %q", body)
 	}
 	if rec := send(h, "POST", "/api/settings/test", `{"server":"`+ntfy.URL+`"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("without a topic: status %d", rec.Code)

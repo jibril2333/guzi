@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rei/guzi/internal/notify"
 	"github.com/rei/guzi/internal/store"
@@ -155,7 +156,9 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := notify.New(v.Ntfy.Server, v.Ntfy.Topic, v.Ntfy.Token)
-	if err := n.Send(r.Context(), notify.Message{Event: "测试通知", Lines: []string{"ntfy 通知已接通"}, URL: v.SiteURL}); err != nil {
+	m := notify.Message{Event: "测试通知", Lines: []string{"ntfy 通知已接通"}}
+	m.URL, m.Web = s.Store.LinksFrom(r.Context(), time.Now(), v.SiteURL, "")
+	if err := n.Send(r.Context(), m); err != nil {
 		log.Printf("ntfy: %v", err)
 		writeError(w, http.StatusBadGateway, "发送失败："+err.Error())
 		return

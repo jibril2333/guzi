@@ -191,6 +191,11 @@ whose line-up grew. A notification is titled `谷子 · <work> 新周边 N 件` 
 `谷子 · <work> 新增品项 N 件`; the text gives the theme, its kind and its dates,
 and a tap opens the theme.
 
+It opens in the iOS app as long as there is one: at each start the app reports
+with `PUT /api/app` until when its signature is valid. The link is then
+`guzi://t/<id>`, with a button for the page on the site next to it. Without the
+app, or once its signature has expired, the link is the page.
+
 A reminder, titled `谷子 · <work> 剩余 N 天`, is sent once for each theme that is
 a favorite, or that holds a favorite or wanted product not yet ordered, between
 9:00 and 21:00 Japan time. If the last day is put off, it is sent again for the

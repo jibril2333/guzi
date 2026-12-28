@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/rei/guzi/internal/store"
 )
@@ -91,7 +92,23 @@ func TestAnnounceSends(t *testing.T) {
 		m["click"] != "https://guzi.example.com/#/t/7" || len(m["tags"].([]any)) != 1 || m["tags"].([]any)[0] != "package" {
 		t.Errorf("sent %v", m)
 	}
+	if _, ok := m["actions"]; ok {
+		t.Errorf("a button without the app: %v", m)
+	}
 	if _, ok := got[1]["click"]; ok {
 		t.Errorf("a link without a site address: %v", got[1])
+	}
+
+	_ = st.SetAppUntil(ctx, time.Now().Add(time.Hour))
+	r.announce(ctx, w, th, 3, true, 3)
+	set.SiteURL = "https://guzi.example.com"
+	_ = st.SaveSettings(ctx, set)
+	r.announce(ctx, w, th, 3, true, 3)
+	if m := got[2]; m["click"] != "guzi://t/7" || m["actions"] != nil {
+		t.Errorf("with the app and no site address: %v", m)
+	}
+	button, _ := json.Marshal(got[3]["actions"])
+	if got[3]["click"] != "guzi://t/7" || string(button) != `[{"action":"view","label":"打开网页","url":"https://guzi.example.com/#/t/7"}]` {
+		t.Errorf("with the app: %v", got[3])
 	}
 }

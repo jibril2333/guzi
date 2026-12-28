@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"time"
 )
 
 // appScheme is the URL scheme the iOS app waits for while it shows the login.
@@ -33,4 +34,25 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Location", appScheme+"://login?"+url.Values{"state": {state}, "token": {token}}.Encode())
 	w.WriteHeader(http.StatusFound)
+}
+
+// appInstalled notes that the app is on a phone, and until when it can be opened
+// there: that is until its signature expires. Notifications lead into it until then.
+func (s *Server) appInstalled(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Until int64 `json:"until"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	until := time.Unix(in.Until, 0)
+	if until.After(time.Now().AddDate(2, 0, 0)) {
+		badRequest(w, "until is too far ahead")
+		return
+	}
+	if err := s.Store.SetAppUntil(r.Context(), until); err != nil {
+		httpError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

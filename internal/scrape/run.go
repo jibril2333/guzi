@@ -344,9 +344,7 @@ func (r *Runner) announce(ctx context.Context, w store.Watch, t *store.Theme, n 
 	if !ok {
 		return
 	}
-	if set.SiteURL != "" {
-		m.URL = fmt.Sprintf("%s/#/t/%d", set.SiteURL, t.ID)
-	}
+	m.URL, m.Web = r.Store.Links(ctx, time.Now(), fmt.Sprintf("t/%d", t.ID))
 	if err := ntfy.Send(ctx, m); err != nil {
 		log.Printf("ntfy: %v", err)
 	}

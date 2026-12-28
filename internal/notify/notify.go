@@ -53,6 +53,9 @@ type Message struct {
 	Lines []string
 	// URL is opened when the notification is tapped. Empty for none.
 	URL string
+	// Web, if set, is the page of the site for a URL that leads into the app. A
+	// button opens it: ntfy does nothing when it cannot open the URL.
+	Web string
 }
 
 type payload struct {
@@ -61,6 +64,13 @@ type payload struct {
 	Message string   `json:"message"`
 	Tags    []string `json:"tags"`
 	Click   string   `json:"click,omitempty"`
+	Actions []action `json:"actions,omitempty"`
+}
+
+type action struct {
+	Action string `json:"action"`
+	Label  string `json:"label"`
+	URL    string `json:"url"`
 }
 
 // Send posts a notification. Its texts may be UTF-8.
@@ -68,12 +78,17 @@ func (n *Ntfy) Send(ctx context.Context, m Message) error {
 	if !n.Enabled() {
 		return nil
 	}
+	var actions []action
+	if m.Web != "" {
+		actions = []action{{Action: "view", Label: "打开网页", URL: m.Web}}
+	}
 	buf, err := json.Marshal(payload{
 		Topic:   n.Topic,
 		Title:   site + " · " + m.Event,
 		Message: strings.Join(m.Lines, "\n"),
 		Tags:    []string{icon},
 		Click:   m.URL,
+		Actions: actions,
 	})
 	if err != nil {
 		return err

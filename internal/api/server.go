@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, s.status(r.Context()))
 	})
 	mux.HandleFunc("GET /api/app-login", s.appLogin)
+	mux.HandleFunc("PUT /api/app", s.appInstalled)
 	// Asked for by clients that do not read the page.
 	mux.Handle("GET /favicon.ico", http.RedirectHandler("/icon.svg", http.StatusFound))
 	mux.Handle("GET /", s.spa())
